@@ -7,7 +7,6 @@ pub fn build(b: *Build) void {
 
     const crypto_dep = b.dependency("crypto", .{ .target = target, .optimize = optimize });
     const stdx_dep = b.dependency("stdx", .{ .target = target, .optimize = optimize });
-    const cli_dep = b.dependency("cli", .{ .target = target, .optimize = optimize });
 
     const mod = b.addModule("age", .{
         .root_source_file = b.path("src/root.zig"),
@@ -19,43 +18,49 @@ pub fn build(b: *Build) void {
         },
     });
 
-    const exe = b.addExecutable(.{
-        .name = "age",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "age", .module = mod },
-                .{ .name = "cli", .module = cli_dep.module("cli") },
-                .{ .name = "stdx", .module = stdx_dep.module("stdx") },
-            },
-        }),
-    });
-    b.installArtifact(exe);
-
-    const keygen = b.addExecutable(.{
-        .name = "age-keygen",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/keygen.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "age", .module = mod },
-                .{ .name = "cli", .module = cli_dep.module("cli") },
-                .{ .name = "stdx", .module = stdx_dep.module("stdx") },
-            },
-        }),
-    });
-    b.installArtifact(keygen);
-
-    const run_step = b.step("run", "Run the age CLI");
-    const run_cmd = b.addRunArtifact(exe);
-    run_cmd.step.dependOn(b.getInstallStep());
-    run_cmd.addPassthruArgs();
-    run_step.dependOn(&run_cmd.step);
-
     if (b.pkg_hash.len != 0) return;
+
+    const cli_dep = b.dependencyLazy("cli", .{
+        .target = target,
+        .optimize = optimize,
+    }) catch null;
+    if (cli_dep) |cli| {
+        const exe = b.addExecutable(.{
+            .name = "age",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/main.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "age", .module = mod },
+                    .{ .name = "cli", .module = cli.module("cli") },
+                    .{ .name = "stdx", .module = stdx_dep.module("stdx") },
+                },
+            }),
+        });
+        b.installArtifact(exe);
+
+        const keygen = b.addExecutable(.{
+            .name = "age-keygen",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/keygen.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "age", .module = mod },
+                    .{ .name = "cli", .module = cli.module("cli") },
+                    .{ .name = "stdx", .module = stdx_dep.module("stdx") },
+                },
+            }),
+        });
+        b.installArtifact(keygen);
+
+        const run_step = b.step("run", "Run the age CLI");
+        const run_cmd = b.addRunArtifact(exe);
+        run_cmd.step.dependOn(b.getInstallStep());
+        run_cmd.addPassthruArgs();
+        run_step.dependOn(&run_cmd.step);
+    }
 
     const testingx_dep = b.dependencyLazy("testingx", .{ .target = target }) catch null;
     const test_runner: ?Build.Step.Compile.TestRunner = if (testingx_dep) |dep|
