@@ -18,6 +18,8 @@ const hmac = crypto.hmac.HmacSha256;
 const stdx = @import("stdx");
 const base64 = stdx.base64.standard_no_pad;
 
+const keywrap = @import("keywrap.zig");
+
 /// The one version line this format accepts.
 pub const version_line = "age-encryption.org/v1";
 /// The read cap on a header, matching the 2 MiB other implementations use.
@@ -28,6 +30,8 @@ pub const max_stanzas = 1024;
 pub const max_args = 128;
 /// The MAC length in bytes.
 pub const mac_len = 32;
+/// A header MAC tag.
+pub const Mac = [mac_len]u8;
 
 const columns_per_line = 64;
 const bytes_per_line = 48;
@@ -46,7 +50,7 @@ pub const Stanza = struct {
 /// allocator passed to `parse`; `type`, `args`, and `signed` borrow the input.
 pub const Header = struct {
     stanzas: []Stanza,
-    mac: [mac_len]u8,
+    mac: Mac,
     signed: []const u8,
 
     pub fn deinit(self: *Header, allocator: Allocator) void {
@@ -245,27 +249,27 @@ pub fn readHeader(
 }
 
 /// The HMAC key derived from the file key for the header MAC.
-pub fn macKey(file_key: [16]u8) [32]u8 {
+pub fn macKey(file_key: keywrap.FileKey) keywrap.Key {
     const prk = Hkdf.extract("", &file_key);
-    var key: [32]u8 = undefined;
+    var key: keywrap.Key = undefined;
     Hkdf.expand(&key, "header", prk);
     return key;
 }
 
 /// Compute the header MAC over the exact signed bytes.
-pub fn mac(file_key: [16]u8, signed: []const u8) [mac_len]u8 {
+pub fn mac(file_key: keywrap.FileKey, signed: []const u8) Mac {
     var key = macKey(file_key);
     defer std.crypto.secureZero(u8, &key);
-    var tag: [mac_len]u8 = undefined;
+    var tag: Mac = undefined;
     hmac.create(&tag, signed, &key);
     return tag;
 }
 
 /// Check a header MAC in constant time.
-pub fn verifyMac(file_key: [16]u8, header: *const Header) bool {
+pub fn verifyMac(file_key: keywrap.FileKey, header: *const Header) bool {
     var expected = mac(file_key, header.signed);
     defer std.crypto.secureZero(u8, &expected);
-    return timing_safe.eql([mac_len]u8, expected, header.mac);
+    return timing_safe.eql(Mac, expected, header.mac);
 }
 
 fn checkStanza(stanza: Stanza) ParseError!void {
@@ -341,7 +345,7 @@ pub fn marshal(
 /// Marshal a header for `file_key`, computing its MAC.
 pub fn encode(
     allocator: Allocator,
-    file_key: [16]u8,
+    file_key: keywrap.FileKey,
     stanzas: []const Stanza,
 ) (ParseError || error{OutOfMemory})![]u8 {
     const unsigned = try marshalWithoutMac(allocator, stanzas);
@@ -352,7 +356,7 @@ pub fn encode(
 
 test "parse and marshal round-trip" {
     const allocator = testing.allocator;
-    const file_key: [16]u8 = "YELLOW SUBMARINE".*;
+    const file_key: keywrap.FileKey = "YELLOW SUBMARINE".*;
     const stanzas = [_]Stanza{
         .{ .type = "X25519", .args = &.{"AAAA"}, .body = &.{ 1, 2, 3 } },
     };

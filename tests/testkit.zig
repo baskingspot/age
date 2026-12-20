@@ -22,8 +22,8 @@ const Expect = enum {
 const Vector = struct {
     name: []const u8,
     expect: Expect,
-    payload_hash: ?[32]u8 = null,
-    file_key: ?[16]u8 = null,
+    payload_hash: ?[Sha256.digest_length]u8 = null,
+    file_key: ?age.FileKey = null,
     identities: []age.Identity,
     armored: bool = false,
     file: []const u8,
@@ -78,9 +78,11 @@ fn parseVector(
                 if (mem.eql(u8, key, "expect")) {
                     vector.expect = try parseExpect(value);
                 } else if (mem.eql(u8, key, "payload")) {
-                    vector.payload_hash = try parseHex(32, value);
+                    vector.payload_hash = try parseHex(Sha256.digest_length, value);
                 } else if (mem.eql(u8, key, "file key")) {
-                    if (value.len == 32) vector.file_key = try parseHex(16, value);
+                    if (value.len == 2 * @sizeOf(age.FileKey)) {
+                        vector.file_key = try parseHex(@sizeOf(age.FileKey), value);
+                    }
                 } else if (mem.eql(u8, key, "identity")) {
                     const id = age.Identity.parse(value) catch
                         return error.InvalidIdentity;
@@ -165,8 +167,8 @@ fn decrypt(
     return .{ .plaintext = .{ .bytes = try out.toOwnedSlice(allocator), .error_failed = failed } };
 }
 
-fn hash(bytes: []const u8) [32]u8 {
-    var digest: [32]u8 = undefined;
+fn hash(bytes: []const u8) [Sha256.digest_length]u8 {
+    var digest: [Sha256.digest_length]u8 = undefined;
     Sha256.hash(bytes, &digest, .{});
     return digest;
 }
@@ -244,7 +246,7 @@ fn checkRoundTrip(allocator: Allocator, vector: Vector) !void {
     if (vector.expect != .success) return;
     const file_key = vector.file_key orelse return fail(vector, "success vector has no file key");
     const payload = vector.file[parsed.consumed..];
-    const nonce: [16]u8 = payload[0..16].*;
+    const nonce: age.stream.Nonce = payload[0..age.stream.nonce_len].*;
     const key = age.stream.deriveKey(file_key, nonce);
 
     var reader: Io.Reader = .fixed(payload[16..]);

@@ -15,6 +15,8 @@ const testing = std.testing;
 const crypto = @import("crypto");
 const aead = crypto.aead;
 
+const keywrap = @import("keywrap.zig");
+
 /// Plaintext bytes per chunk.
 pub const chunk_size = 64 * 1024;
 /// The authentication tag added to each chunk.
@@ -23,20 +25,22 @@ pub const tag_len = aead.tag_len;
 pub const overhead = tag_len;
 /// The nonce carried at the start of the payload.
 pub const nonce_len = 16;
+/// The nonce carried at the start of the payload.
+pub const Nonce = [nonce_len]u8;
 /// The derived payload key length.
-pub const key_len = 32;
+pub const key_len = @sizeOf(keywrap.Key);
 
-fn nonceFor(counter: u88, last: bool) [aead.nonce_len]u8 {
-    var nonce: [aead.nonce_len]u8 = @splat(0);
+fn nonceFor(counter: u88, last: bool) aead.Nonce {
+    var nonce: aead.Nonce = @splat(0);
     mem.writeInt(u88, nonce[0..11], counter, .big);
     nonce[aead.nonce_len - 1] = @intFromBool(last);
     return nonce;
 }
 
 /// Derive the payload key from the file key and the payload nonce.
-pub fn deriveKey(file_key: [16]u8, nonce: [nonce_len]u8) [key_len]u8 {
+pub fn deriveKey(file_key: keywrap.FileKey, nonce: Nonce) keywrap.Key {
     const prk = Hkdf.extract(&nonce, &file_key);
-    var key: [key_len]u8 = undefined;
+    var key: keywrap.Key = undefined;
     Hkdf.expand(&key, "payload", prk);
     return key;
 }
@@ -54,14 +58,14 @@ pub const Encryptor = struct {
     counter: u88 = 0,
     finished: bool = false,
 
-    pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: [key_len]u8) Error!void {
+    pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: keywrap.Key) Error!void {
         var key = payload_key;
         defer std.crypto.secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
         self.* = .{ .writer = writer, .ctx = ctx, .buf = undefined };
     }
 
-    pub fn init(writer: *Io.Writer, payload_key: [key_len]u8) Error!Encryptor {
+    pub fn init(writer: *Io.Writer, payload_key: keywrap.Key) Error!Encryptor {
         var self: Encryptor = undefined;
         try self.initInto(writer, payload_key);
         return self;
@@ -138,14 +142,14 @@ pub const Decryptor = struct {
     need_trail_check: bool = false,
     eof: bool = false,
 
-    pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: [key_len]u8) Error!void {
+    pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: keywrap.Key) Error!void {
         var key = payload_key;
         defer std.crypto.secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.ChunkFailed;
         self.* = .{ .reader = reader, .ctx = ctx, .cipher = undefined, .out = undefined };
     }
 
-    pub fn init(reader: *Io.Reader, payload_key: [key_len]u8) Error!Decryptor {
+    pub fn init(reader: *Io.Reader, payload_key: keywrap.Key) Error!Decryptor {
         var self: Decryptor = undefined;
         try self.initInto(reader, payload_key);
         return self;
@@ -232,7 +236,7 @@ pub const Decryptor = struct {
 
 test "STREAM round-trip across chunk boundaries" {
     const allocator = testing.allocator;
-    const key: [key_len]u8 = @splat(0x42);
+    const key: keywrap.Key = @splat(0x42);
 
     var ciphertext: Io.Writer.Allocating = .init(allocator);
     defer ciphertext.deinit();

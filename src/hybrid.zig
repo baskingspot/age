@@ -14,30 +14,33 @@ const testing = std.testing;
 const crypto = @import("crypto");
 const hpke = crypto.hpke;
 const suite = hpke.Suite.mlkem768x25519;
+const x25519 = crypto.x25519;
 const stdx = @import("stdx");
 const base64 = stdx.base64.standard_no_pad;
 
 const format = @import("format.zig");
 const keytext = @import("keytext.zig");
+const keywrap = @import("keywrap.zig");
+
+/// A 32-byte X-Wing secret seed.
+pub const Seed = [32]u8;
 
 const label = "age-encryption.org/mlkem768x25519";
 const identity_hrp = "AGE-SECRET-KEY-PQ-";
 const recipient_hrp = "age1pq";
-const identity_len = 32;
 const public_len = 1216;
 const enc_len = 1120;
-const file_key_len = 16;
 const sealed_len = 32;
-const x25519_tail = 32;
+const x25519_tail = @sizeOf(x25519.PublicKey);
 
 /// An X-Wing identity: a 32-byte seed and its derived public key.
 pub const Identity = struct {
-    secret: [identity_len]u8,
+    secret: Seed,
     public: [public_len]u8,
 
     pub const Error = error{ CryptoFailed, InvalidKey };
 
-    pub fn fromSecret(secret: [identity_len]u8) Error!Identity {
+    pub fn fromSecret(secret: Seed) Error!Identity {
         var self: Identity = .{ .secret = secret, .public = undefined };
         _ = hpke.kem.publicFromSecret(suite, &self.secret, &self.public) catch
             return error.CryptoFailed;
@@ -45,15 +48,15 @@ pub const Identity = struct {
     }
 
     pub fn generate() Error!Identity {
-        var secret: [identity_len]u8 = undefined;
+        var secret: Seed = undefined;
         crypto.entropy.fill(&secret);
         return fromSecret(secret);
     }
 
-    pub fn parse(text: []const u8) Error!Identity {
-        var secret: [identity_len]u8 = undefined;
+    pub fn parse(text: []const u8) error{InvalidKey}!Identity {
+        var secret: Seed = undefined;
         _ = keytext.decode(identity_hrp, &secret, text) catch return error.InvalidKey;
-        return fromSecret(secret);
+        return fromSecret(secret) catch return error.InvalidKey;
     }
 
     pub fn encode(self: *const Identity, dest: []u8) error{NoSpaceLeft}![]u8 {
@@ -71,7 +74,7 @@ pub const Identity = struct {
     pub fn unwrap(
         self: *const Identity,
         stanzas: []const format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
         for (stanzas) |stanza| {
             if (!mem.eql(u8, stanza.type, "mlkem768x25519")) continue;
             if (try self.unwrapOne(stanza)) |file_key| return file_key;
@@ -82,7 +85,7 @@ pub const Identity = struct {
     fn unwrapOne(
         self: *const Identity,
         stanza: format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
         if (stanza.args.len != 1) return error.InvalidStanza;
         var enc: [enc_len]u8 = undefined;
         const decoded = base64.decode(&enc, stanza.args[0]) catch return error.InvalidStanza;
@@ -90,7 +93,7 @@ pub const Identity = struct {
         if (stanza.body.len != sealed_len) return error.InvalidStanza;
         try validateX25519Part(&enc);
 
-        var plaintext: [file_key_len]u8 = undefined;
+        var plaintext: keywrap.FileKey = undefined;
         _ = hpke.openBase(
             suite,
             &self.secret,
@@ -108,15 +111,15 @@ pub const Identity = struct {
 /// decapsulation collapses that failure into a generic one.
 fn validateX25519Part(enc: *const [enc_len]u8) error{InvalidStanza}!void {
     const tail: *const [x25519_tail]u8 = enc[enc_len - x25519_tail ..][0..x25519_tail];
-    const probe_secret: [32]u8 = @splat(1);
-    var ours = crypto.x25519.privateKeyFromSecret(&probe_secret) catch
+    const probe_secret: x25519.SecretKey = @splat(1);
+    var ours = x25519.privateKeyFromSecret(&probe_secret) catch
         return error.InvalidStanza;
-    defer crypto.x25519.freeKey(&ours);
-    var peer = crypto.x25519.publicKeyFromRaw(tail) catch return error.InvalidStanza;
-    defer crypto.x25519.freeKey(&peer);
-    var shared: [32]u8 = undefined;
+    defer x25519.freeKey(&ours);
+    var peer = x25519.publicKeyFromRaw(tail) catch return error.InvalidStanza;
+    defer x25519.freeKey(&peer);
+    var shared: x25519.SharedSecret = undefined;
     defer std.crypto.secureZero(u8, &shared);
-    crypto.x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.InvalidStanza;
+    x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.InvalidStanza;
 }
 
 /// An X-Wing public key.
@@ -136,7 +139,7 @@ pub const Recipient = struct {
     pub fn wrap(
         self: *const Recipient,
         allocator: Allocator,
-        file_key: [file_key_len]u8,
+        file_key: keywrap.FileKey,
     ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
         var enc: [enc_len]u8 = undefined;
         var sealed_bytes: [sealed_len]u8 = undefined;
@@ -164,7 +167,7 @@ pub const Recipient = struct {
 };
 
 test "hybrid key text round-trip" {
-    const secret: [32]u8 = @splat(0x24);
+    const secret: Seed = @splat(0x24);
     const id = try Identity.fromSecret(secret);
     var id_buf: [96]u8 = undefined;
     const id_text = try id.encode(&id_buf);

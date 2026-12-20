@@ -20,29 +20,42 @@ const format = @import("format.zig");
 const keytext = @import("keytext.zig");
 const keywrap = @import("keywrap.zig");
 
+/// An X25519 public key.
+pub const PublicKey = crypto.x25519.PublicKey;
+/// An X25519 secret scalar.
+pub const SecretKey = crypto.x25519.SecretKey;
+/// An X25519 shared secret.
+pub const SharedSecret = crypto.x25519.SharedSecret;
+
 const label = "age-encryption.org/v1/X25519";
 const identity_hrp = "AGE-SECRET-KEY-";
 const recipient_hrp = "age";
 const share_chars = 43;
 
-fn deriveKey(shared: [32]u8, share: [32]u8, recipient: [32]u8) [32]u8 {
-    var salt: [64]u8 = undefined;
-    @memcpy(salt[0..32], &share);
-    @memcpy(salt[32..], &recipient);
+const salt_len = 2 * @sizeOf(PublicKey);
+
+fn deriveKey(
+    shared: SharedSecret,
+    share: PublicKey,
+    recipient: PublicKey,
+) keywrap.Key {
+    var salt: [salt_len]u8 = undefined;
+    @memcpy(salt[0..@sizeOf(PublicKey)], &share);
+    @memcpy(salt[@sizeOf(PublicKey)..], &recipient);
     const prk = Hkdf.extract(&salt, &shared);
-    var key: [32]u8 = undefined;
+    var key: keywrap.Key = undefined;
     Hkdf.expand(&key, label, prk);
     return key;
 }
 
 /// An X25519 secret key and its public key.
 pub const Identity = struct {
-    secret: [32]u8,
-    public: [32]u8,
+    secret: SecretKey,
+    public: PublicKey,
 
     pub const Error = error{ CryptoFailed, InvalidKey };
 
-    pub fn fromSecret(secret: [32]u8) Error!Identity {
+    pub fn fromSecret(secret: SecretKey) Error!Identity {
         var key = x25519.privateKeyFromSecret(&secret) catch return error.CryptoFailed;
         defer x25519.freeKey(&key);
         const public = x25519.rawPublicKeyFromPrivate(&key) catch return error.CryptoFailed;
@@ -50,15 +63,15 @@ pub const Identity = struct {
     }
 
     pub fn generate() Error!Identity {
-        var secret: [32]u8 = undefined;
+        var secret: SecretKey = undefined;
         crypto.entropy.fill(&secret);
         return fromSecret(secret);
     }
 
-    pub fn parse(text: []const u8) Error!Identity {
-        var secret: [32]u8 = undefined;
+    pub fn parse(text: []const u8) error{InvalidKey}!Identity {
+        var secret: SecretKey = undefined;
         _ = keytext.decode(identity_hrp, &secret, text) catch return error.InvalidKey;
-        return fromSecret(secret);
+        return fromSecret(secret) catch return error.InvalidKey;
     }
 
     pub fn encode(self: *const Identity, dest: []u8) error{NoSpaceLeft}![]u8 {
@@ -78,7 +91,7 @@ pub const Identity = struct {
     pub fn unwrap(
         self: *const Identity,
         stanzas: []const format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
         for (stanzas) |stanza| {
             if (!mem.eql(u8, stanza.type, "X25519")) continue;
             if (try self.unwrapOne(stanza)) |file_key| return file_key;
@@ -89,9 +102,9 @@ pub const Identity = struct {
     fn unwrapOne(
         self: *const Identity,
         stanza: format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
         if (stanza.args.len != 1) return error.InvalidStanza;
-        var share: [32]u8 = undefined;
+        var share: PublicKey = undefined;
         const decoded = base64.decode(&share, stanza.args[0]) catch return error.InvalidStanza;
         if (decoded.len != share.len) return error.InvalidStanza;
         if (stanza.body.len != keywrap.wrapped_len) return error.InvalidStanza;
@@ -100,7 +113,7 @@ pub const Identity = struct {
         defer x25519.freeKey(&ours);
         var peer = x25519.publicKeyFromRaw(&share) catch return error.InvalidStanza;
         defer x25519.freeKey(&peer);
-        var shared: [32]u8 = undefined;
+        var shared: SharedSecret = undefined;
         defer std.crypto.secureZero(u8, &shared);
         x25519.sharedSecretDerive(&ours, &peer, &shared) catch |err| switch (err) {
             error.IdentityElement => return error.InvalidStanza,
@@ -115,10 +128,10 @@ pub const Identity = struct {
 
 /// An X25519 public key.
 pub const Recipient = struct {
-    key: [32]u8,
+    key: PublicKey,
 
     pub fn parse(text: []const u8) error{InvalidKey}!Recipient {
-        var key: [32]u8 = undefined;
+        var key: PublicKey = undefined;
         _ = keytext.decode(recipient_hrp, &key, text) catch return error.InvalidKey;
         return .{ .key = key };
     }
@@ -134,14 +147,14 @@ pub const Recipient = struct {
         allocator: Allocator,
         file_key: keywrap.FileKey,
     ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
-        var ephemeral: [32]u8 = undefined;
+        var ephemeral: SecretKey = undefined;
         crypto.entropy.fill(&ephemeral);
         var ours = x25519.privateKeyFromSecret(&ephemeral) catch return error.CryptoFailed;
         defer x25519.freeKey(&ours);
         const share = x25519.rawPublicKeyFromPrivate(&ours) catch return error.CryptoFailed;
         var peer = x25519.publicKeyFromRaw(&self.key) catch return error.CryptoFailed;
         defer x25519.freeKey(&peer);
-        var shared: [32]u8 = undefined;
+        var shared: SharedSecret = undefined;
         defer std.crypto.secureZero(u8, &shared);
         x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.CryptoFailed;
         var key = deriveKey(shared, share, self.key);
@@ -153,7 +166,7 @@ pub const Recipient = struct {
         errdefer allocator.free(share_text);
         _ = base64.encode(share_text, &share);
         args[0] = share_text;
-        var wrapped: [keywrap.wrapped_len]u8 = undefined;
+        var wrapped: keywrap.Key = undefined;
         keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
         const body = try allocator.alloc(u8, keywrap.wrapped_len);
         @memcpy(body, &wrapped);
@@ -162,7 +175,7 @@ pub const Recipient = struct {
 };
 
 test "identity and recipient text round-trip" {
-    const secret: [32]u8 = @splat(0x42);
+    const secret: SecretKey = @splat(0x42);
     const id = try Identity.fromSecret(secret);
     var id_buf: [80]u8 = undefined;
     const id_text = try id.encode(&id_buf);

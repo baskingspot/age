@@ -277,9 +277,10 @@ test "Decoder interface streams through an Io.Reader" {
     var input: Io.Reader = .fixed(encoded.written());
     var dec: Decoder = .init(&input);
     const iface = dec.interface();
-    var out_buf: [32]u8 = undefined;
+    const plaintext = "hello armor";
+    var out_buf: [plaintext.len]u8 = undefined;
     const n = try iface.readSliceShort(&out_buf);
-    try testing.expectEqualStrings("hello armor", out_buf[0..n]);
+    try testing.expectEqualStrings(plaintext, out_buf[0..n]);
 }
 
 test "armor round-trip" {

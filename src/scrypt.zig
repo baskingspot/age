@@ -45,7 +45,7 @@ pub const Recipient = struct {
         @memcpy(full_salt[0..label.len], label);
         @memcpy(full_salt[label.len..], &salt);
 
-        var key: [32]u8 = undefined;
+        var key: keywrap.Key = undefined;
         defer std.crypto.secureZero(u8, &key);
         crypto.scrypt.kdf(
             allocator,
@@ -59,7 +59,7 @@ pub const Recipient = struct {
             else => return error.CryptoFailed,
         };
 
-        var wrapped: [keywrap.wrapped_len]u8 = undefined;
+        var wrapped: keywrap.Key = undefined;
         keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
 
         const args = try allocator.alloc([]const u8, 2);
@@ -106,7 +106,7 @@ pub const Identity = struct {
         self: *const Identity,
         allocator: Allocator,
         stanzas: []const format.Stanza,
-    ) Error!?[16]u8 {
+    ) Error!?keywrap.FileKey {
         var scrypt_count: usize = 0;
         for (stanzas) |stanza| {
             if (mem.eql(u8, stanza.type, "scrypt")) scrypt_count += 1;
@@ -122,7 +122,7 @@ pub const Identity = struct {
         self: *const Identity,
         allocator: Allocator,
         stanza: format.Stanza,
-    ) Error!?[16]u8 {
+    ) Error!?keywrap.FileKey {
         if (stanza.args.len != 2) return error.InvalidStanza;
         var salt: [salt_len]u8 = undefined;
         const decoded = base64.decode(&salt, stanza.args[0]) catch return error.InvalidStanza;
@@ -136,7 +136,7 @@ pub const Identity = struct {
         @memcpy(full_salt[label.len..], &salt);
 
         const log2_n: u8 = @intCast(work);
-        var key: [32]u8 = undefined;
+        var key: keywrap.Key = undefined;
         defer std.crypto.secureZero(u8, &key);
         crypto.scrypt.kdf(
             allocator,

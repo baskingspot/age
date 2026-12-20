@@ -22,6 +22,8 @@ pub const hybrid = @import("hybrid.zig");
 pub const keywrap = @import("keywrap.zig");
 /// The symmetric file key every recipient stanza wraps.
 pub const FileKey = keywrap.FileKey;
+/// A 32-byte symmetric key.
+pub const Key = keywrap.Key;
 pub const scrypt = @import("scrypt.zig");
 pub const stream = @import("stream.zig");
 pub const x25519 = @import("x25519.zig");
@@ -37,9 +39,9 @@ pub const Recipient = union(enum) {
     /// Parse `age1...` or `age1pq...` recipient text.
     pub fn parse(text: []const u8) Error!Recipient {
         if (mem.startsWith(u8, text, "age1pq")) {
-            return .{ .hybrid = hybrid.Recipient.parse(text) catch return error.InvalidKey };
+            return .{ .hybrid = try .parse(text) };
         }
-        return .{ .x25519 = x25519.Recipient.parse(text) catch return error.InvalidKey };
+        return .{ .x25519 = try .parse(text) };
     }
 };
 
@@ -56,9 +58,9 @@ pub const Identity = union(enum) {
     /// Parse `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...` identity text.
     pub fn parse(text: []const u8) Error!Identity {
         if (mem.startsWith(u8, text, "AGE-SECRET-KEY-PQ-")) {
-            return .{ .hybrid = hybrid.Identity.parse(text) catch return error.InvalidKey };
+            return .{ .hybrid = try .parse(text) };
         }
-        return .{ .x25519 = x25519.Identity.parse(text) catch return error.InvalidKey };
+        return .{ .x25519 = try .parse(text) };
     }
 
     pub fn clear(self: *Identity) void {
@@ -159,7 +161,7 @@ pub const Encryptor = struct {
         const header = try format.encode(arena, file_key, stanzas.items);
         try writer.writeAll(header);
 
-        var nonce: [stream.nonce_len]u8 = undefined;
+        var nonce: stream.Nonce = undefined;
         crypto.entropy.fill(&nonce);
         try writer.writeAll(&nonce);
         var payload_key = stream.deriveKey(file_key, nonce);
@@ -247,7 +249,7 @@ pub const Decryptor = struct {
 
         if (!format.verifyMac(key, &parsed.header)) return error.BadMac;
 
-        var nonce: [stream.nonce_len]u8 = undefined;
+        var nonce: stream.Nonce = undefined;
         reader.readSliceAll(&nonce) catch |err| switch (err) {
             error.ReadFailed => return error.ReadFailed,
             else => return error.InvalidHeader,
@@ -279,7 +281,7 @@ pub const Decryptor = struct {
 
 test "encrypt through armor and decrypt" {
     const allocator = testing.allocator;
-    const secret: [32]u8 = @splat(0x11);
+    const secret: x25519.SecretKey = @splat(0x11);
     const id = try x25519.Identity.fromSecret(secret);
     const recipients = [_]Recipient{.{ .x25519 = id.recipient() }};
     const identities = [_]Identity{.{ .x25519 = id }};
@@ -309,7 +311,7 @@ test "encrypt through armor and decrypt" {
 
 test "hybrid and scrypt recipients round-trip" {
     const allocator = testing.allocator;
-    const hybrid_id = try hybrid.Identity.fromSecret(@as([32]u8, @splat(0x33)));
+    const hybrid_id = try hybrid.Identity.fromSecret(@as(hybrid.Seed, @splat(0x33)));
     const hybrid_recipients = [_]Recipient{.{ .hybrid = hybrid_id.recipient() }};
     const hybrid_identities = [_]Identity{.{ .hybrid = hybrid_id }};
     try roundTrip(allocator, &hybrid_recipients, &hybrid_identities, "hybrid payload");
