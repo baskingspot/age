@@ -235,10 +235,10 @@ pub const Decryptor = struct {
 };
 
 test "STREAM round-trip across chunk boundaries" {
-    const allocator = testing.allocator;
+    const gpa = testing.allocator;
     const key: keywrap.Key = @splat(0x42);
 
-    var ciphertext: Io.Writer.Allocating = .init(allocator);
+    var ciphertext: Io.Writer.Allocating = .init(gpa);
     defer ciphertext.deinit();
     var enc = try Encryptor.init(&ciphertext.writer, key);
     defer enc.deinit();

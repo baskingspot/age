@@ -121,8 +121,8 @@ fn run(init: std.process.Init) !u8 {
     return encryptFile(arena, gpa, io, &opts);
 }
 
-fn readTextFile(io: Io, allocator: Allocator, path: []const u8) ![]u8 {
-    return Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_text_file));
+fn readTextFile(io: Io, arena: Allocator, path: []const u8) ![]u8 {
+    return Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_text_file));
 }
 
 fn loadRecipientFile(
@@ -163,7 +163,7 @@ fn loadIdentities(
     return identities;
 }
 
-fn promptPassphrase(io: Io, allocator: Allocator, prompt: []const u8) ![]u8 {
+fn promptPassphrase(io: Io, arena: Allocator, prompt: []const u8) ![]u8 {
     const tty = Io.Dir.openFileAbsolute(io, "/dev/tty", .{}) catch
         return error.NoTerminal;
     defer tty.close(io);
@@ -184,7 +184,7 @@ fn promptPassphrase(io: Io, allocator: Allocator, prompt: []const u8) ![]u8 {
         return error.NoTerminal;
     };
     const trimmed = mem.trimEnd(u8, line, "\r");
-    const password = try allocator.dupe(u8, trimmed);
+    const password = try arena.dupe(u8, trimmed);
     err.writeAll("\n");
     err.flush();
     return password;

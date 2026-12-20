@@ -47,18 +47,19 @@ pub const Stanza = struct {
 
 /// A parsed header. `signed` is the exact bytes through the closing `---`,
 /// which the HMAC covers. `stanzas` and each body are allocated from the
-/// allocator passed to `parse`; `type`, `args`, and `signed` borrow the input.
+/// `gpa` passed to `parse`; free them with `deinit(gpa)`, or pass an arena
+/// and free the arena instead. `type`, `args`, and `signed` borrow the input.
 pub const Header = struct {
     stanzas: []Stanza,
     mac: Mac,
     signed: []const u8,
 
-    pub fn deinit(self: *Header, allocator: Allocator) void {
+    pub fn deinit(self: *Header, gpa: Allocator) void {
         for (self.stanzas) |stanza| {
-            allocator.free(stanza.body);
-            allocator.free(stanza.args);
+            gpa.free(stanza.body);
+            gpa.free(stanza.args);
         }
-        allocator.free(self.stanzas);
+        gpa.free(self.stanzas);
         self.* = undefined;
     }
 };
@@ -126,7 +127,7 @@ fn decodeFixed(dest: []u8, text: []const u8) ParseError![]const u8 {
 }
 
 fn parseStanza(
-    allocator: Allocator,
+    gpa: Allocator,
     text: []const u8,
     input: []const u8,
     pos: *usize,
@@ -136,7 +137,7 @@ fn parseStanza(
     if (!mem.eql(u8, split.prefix, "->") or split.args.len == 0) return error.InvalidHeader;
 
     var body: std.ArrayList(u8) = .empty;
-    errdefer body.deinit(allocator);
+    errdefer body.deinit(gpa);
     while (true) {
         const body_line = nextLine(input, pos) orelse return error.InvalidHeader;
         const body_text = body_line[0 .. body_line.len - 1];
@@ -144,17 +145,17 @@ fn parseStanza(
         var decoded: [bytes_per_line]u8 = undefined;
         const bytes = base64.decode(&decoded, body_text) catch return error.InvalidHeader;
         try checkBodyBytes(bytes.len);
-        try body.appendSlice(allocator, bytes);
+        try body.appendSlice(gpa, bytes);
         if (bytes.len < bytes_per_line) break;
     }
 
-    const args = try allocator.alloc([]const u8, split.args.len - 1);
-    errdefer allocator.free(args);
+    const args = try gpa.alloc([]const u8, split.args.len - 1);
+    errdefer gpa.free(args);
     @memcpy(args, split.args[1..]);
     return .{
         .type = split.args[0],
         .args = args,
-        .body = try body.toOwnedSlice(allocator),
+        .body = try body.toOwnedSlice(gpa),
     };
 }
 
@@ -164,7 +165,7 @@ fn checkBodyBytes(len: usize) ParseError!void {
 
 /// Parse a header from the front of `input`. The returned header borrows
 /// `input`; `consumed` is the offset of the first payload byte.
-pub fn parse(allocator: Allocator, input: []const u8) ParseError!Parsed {
+pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
     var pos: usize = 0;
     const intro = nextLine(input, &pos) orelse return error.InvalidHeader;
     if (!mem.eql(u8, intro, version_line ++ "\n")) return error.InvalidHeader;
@@ -172,10 +173,10 @@ pub fn parse(allocator: Allocator, input: []const u8) ParseError!Parsed {
     var stanzas: std.ArrayList(Stanza) = .empty;
     errdefer {
         for (stanzas.items) |s| {
-            allocator.free(s.body);
-            allocator.free(s.args);
+            gpa.free(s.body);
+            gpa.free(s.args);
         }
-        stanzas.deinit(allocator);
+        stanzas.deinit(gpa);
     }
 
     var tag_bytes: [mac_len]u8 = undefined;
@@ -196,11 +197,11 @@ pub fn parse(allocator: Allocator, input: []const u8) ParseError!Parsed {
             break;
         }
         if (stanzas.items.len == max_stanzas) return error.InvalidHeader;
-        try stanzas.append(allocator, try parseStanza(allocator, text, input, &pos));
+        try stanzas.append(gpa, try parseStanza(gpa, text, input, &pos));
     }
     if (stanzas.items.len == 0) return error.InvalidHeader;
 
-    const owned = try stanzas.toOwnedSlice(allocator);
+    const owned = try stanzas.toOwnedSlice(gpa);
     return .{
         .header = .{
             .stanzas = owned,
@@ -212,14 +213,14 @@ pub fn parse(allocator: Allocator, input: []const u8) ParseError!Parsed {
 }
 
 /// Read header bytes from a reader, stopping after the closing line. The
-/// returned slice is allocated from `allocator`. The reader's buffer size
+/// returned slice is allocated from `gpa`. The reader's buffer size
 /// does not limit the length of a header line.
 pub fn readHeader(
-    allocator: Allocator,
+    gpa: Allocator,
     reader: *Io.Reader,
 ) (ParseError || error{ReadFailed})![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
-    errdefer bytes.deinit(allocator);
+    errdefer bytes.deinit(gpa);
     while (true) {
         const line_start = bytes.items.len;
         while (true) {
@@ -227,14 +228,14 @@ pub fn readHeader(
             if (mem.findScalar(u8, buffered, '\n')) |rel| {
                 const take = rel + 1;
                 if (bytes.items.len + take > max_header_bytes) return error.InvalidHeader;
-                try bytes.appendSlice(allocator, buffered[0..take]);
+                try bytes.appendSlice(gpa, buffered[0..take]);
                 reader.toss(take);
                 break;
             }
             if (buffered.len > 0) {
                 if (bytes.items.len + buffered.len > max_header_bytes)
                     return error.InvalidHeader;
-                try bytes.appendSlice(allocator, buffered);
+                try bytes.appendSlice(gpa, buffered);
                 reader.tossBuffered();
             }
             reader.fillMore() catch |err| switch (err) {
@@ -245,7 +246,7 @@ pub fn readHeader(
         const line = bytes.items[line_start..];
         if (line.len >= "---".len and mem.eql(u8, line[0.."---".len], "---")) break;
     }
-    return bytes.toOwnedSlice(allocator);
+    return bytes.toOwnedSlice(gpa);
 }
 
 /// The HMAC key derived from the file key for the header MAC.
@@ -279,96 +280,96 @@ fn checkStanza(stanza: Stanza) ParseError!void {
     }
 }
 
-fn writeStanza(list: *std.ArrayList(u8), allocator: Allocator, stanza: Stanza) !void {
+fn writeStanza(list: *std.ArrayList(u8), gpa: Allocator, stanza: Stanza) !void {
     const writer = list;
-    try writer.appendSlice(allocator, "-> ");
-    try writer.appendSlice(allocator, stanza.type);
+    try writer.appendSlice(gpa, "-> ");
+    try writer.appendSlice(gpa, stanza.type);
     for (stanza.args) |arg| {
-        try writer.append(allocator, ' ');
-        try writer.appendSlice(allocator, arg);
+        try writer.append(gpa, ' ');
+        try writer.appendSlice(gpa, arg);
     }
-    try writer.append(allocator, '\n');
+    try writer.append(gpa, '\n');
 
     var offset: usize = 0;
     while (stanza.body.len - offset >= bytes_per_line) : (offset += bytes_per_line) {
         var chunk: [columns_per_line]u8 = undefined;
         const encoded = base64.encode(&chunk, stanza.body[offset..][0..bytes_per_line]);
-        try writer.appendSlice(allocator, encoded);
-        try writer.append(allocator, '\n');
+        try writer.appendSlice(gpa, encoded);
+        try writer.append(gpa, '\n');
     }
     if (offset < stanza.body.len) {
         var chunk: [columns_per_line]u8 = undefined;
         const encoded = base64.encode(&chunk, stanza.body[offset..]);
-        try writer.appendSlice(allocator, encoded);
+        try writer.appendSlice(gpa, encoded);
     }
-    try writer.append(allocator, '\n');
+    try writer.append(gpa, '\n');
 }
 
 /// Marshal the header through the opening `---`, without the MAC. These bytes
 /// are what the header HMAC covers.
 pub fn marshalWithoutMac(
-    allocator: Allocator,
+    gpa: Allocator,
     stanzas: []const Stanza,
 ) (ParseError || error{OutOfMemory})![]u8 {
     if (stanzas.len == 0 or stanzas.len > max_stanzas) return error.InvalidHeader;
     var list: std.ArrayList(u8) = .empty;
-    errdefer list.deinit(allocator);
-    try list.appendSlice(allocator, version_line ++ "\n");
+    errdefer list.deinit(gpa);
+    try list.appendSlice(gpa, version_line ++ "\n");
     for (stanzas) |stanza| {
         try checkStanza(stanza);
-        try writeStanza(&list, allocator, stanza);
+        try writeStanza(&list, gpa, stanza);
     }
-    try list.appendSlice(allocator, "---");
-    return list.toOwnedSlice(allocator);
+    try list.appendSlice(gpa, "---");
+    return list.toOwnedSlice(gpa);
 }
 
 /// Marshal a full header with its MAC. `mac` is the tag to write; the caller
 /// computed it; `headerMac` does that for an encryption.
 pub fn marshal(
-    allocator: Allocator,
+    gpa: Allocator,
     stanzas: []const Stanza,
     tag: [mac_len]u8,
 ) (ParseError || error{OutOfMemory})![]u8 {
     var list: std.ArrayList(u8) = .empty;
-    errdefer list.deinit(allocator);
-    const unsigned = try marshalWithoutMac(allocator, stanzas);
-    defer allocator.free(unsigned);
-    try list.appendSlice(allocator, unsigned);
+    errdefer list.deinit(gpa);
+    const unsigned = try marshalWithoutMac(gpa, stanzas);
+    defer gpa.free(unsigned);
+    try list.appendSlice(gpa, unsigned);
     var mac_buf: [mac_chars]u8 = undefined;
     const encoded = base64.encode(&mac_buf, &tag);
-    try list.append(allocator, ' ');
-    try list.appendSlice(allocator, encoded);
-    try list.append(allocator, '\n');
-    return list.toOwnedSlice(allocator);
+    try list.append(gpa, ' ');
+    try list.appendSlice(gpa, encoded);
+    try list.append(gpa, '\n');
+    return list.toOwnedSlice(gpa);
 }
 
 /// Marshal a header for `file_key`, computing its MAC.
 pub fn encode(
-    allocator: Allocator,
+    gpa: Allocator,
     file_key: keywrap.FileKey,
     stanzas: []const Stanza,
 ) (ParseError || error{OutOfMemory})![]u8 {
-    const unsigned = try marshalWithoutMac(allocator, stanzas);
-    defer allocator.free(unsigned);
+    const unsigned = try marshalWithoutMac(gpa, stanzas);
+    defer gpa.free(unsigned);
     const tag = mac(file_key, unsigned);
-    return marshal(allocator, stanzas, tag);
+    return marshal(gpa, stanzas, tag);
 }
 
 test "parse and marshal round-trip" {
-    const allocator = testing.allocator;
+    const gpa = testing.allocator;
     const file_key: keywrap.FileKey = "YELLOW SUBMARINE".*;
     const stanzas = [_]Stanza{
         .{ .type = "X25519", .args = &.{"AAAA"}, .body = &.{ 1, 2, 3 } },
     };
-    const encoded = try encode(allocator, file_key, &stanzas);
-    defer allocator.free(encoded);
+    const encoded = try encode(gpa, file_key, &stanzas);
+    defer gpa.free(encoded);
 
-    var parsed = try parse(allocator, encoded);
-    defer parsed.header.deinit(allocator);
+    var parsed = try parse(gpa, encoded);
+    defer parsed.header.deinit(gpa);
     try testing.expectEqual(encoded.len, parsed.consumed);
     try testing.expect(verifyMac(file_key, &parsed.header));
 
-    const again = try marshal(allocator, parsed.header.stanzas, parsed.header.mac);
-    defer allocator.free(again);
+    const again = try marshal(gpa, parsed.header.stanzas, parsed.header.mac);
+    defer gpa.free(again);
     try testing.expectEqualStrings(encoded, again);
 }

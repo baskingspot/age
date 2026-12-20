@@ -140,11 +140,11 @@ pub const Recipient = struct {
         return keytext.encode(dest, recipient_hrp, &self.key);
     }
 
-    /// Wrap `file_key` into one X25519 stanza. The stanza borrows memory from
-    /// `allocator`.
+    /// Wrap `file_key` into one X25519 stanza. The stanza is allocated from
+    /// `arena`; the caller frees the arena.
     pub fn wrap(
         self: *const Recipient,
-        allocator: Allocator,
+        arena: Allocator,
         file_key: keywrap.FileKey,
     ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
         var ephemeral: SecretKey = undefined;
@@ -160,15 +160,15 @@ pub const Recipient = struct {
         var key = deriveKey(shared, share, self.key);
         defer std.crypto.secureZero(u8, &key);
 
-        const args = try allocator.alloc([]const u8, 1);
-        errdefer allocator.free(args);
-        const share_text = try allocator.alloc(u8, share_chars);
-        errdefer allocator.free(share_text);
+        const args = try arena.alloc([]const u8, 1);
+        errdefer arena.free(args);
+        const share_text = try arena.alloc(u8, share_chars);
+        errdefer arena.free(share_text);
         _ = base64.encode(share_text, &share);
         args[0] = share_text;
         var wrapped: keywrap.Key = undefined;
         keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
-        const body = try allocator.alloc(u8, keywrap.wrapped_len);
+        const body = try arena.alloc(u8, keywrap.wrapped_len);
         @memcpy(body, &wrapped);
         return .{ .type = "X25519", .args = args, .body = body };
     }

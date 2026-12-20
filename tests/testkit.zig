@@ -45,15 +45,15 @@ fn parseExpect(text: []const u8) !Expect {
     return error.InvalidExpect;
 }
 
-fn decompress(allocator: Allocator, data: []const u8) ![]u8 {
+fn decompress(arena: Allocator, data: []const u8) ![]u8 {
     var input: Io.Reader = .fixed(data);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var stream = std.compress.flate.Decompress.init(&input, .zlib, &window);
-    return stream.reader.allocRemaining(allocator, .limited(64 * 1024 * 1024));
+    return stream.reader.allocRemaining(arena, .limited(64 * 1024 * 1024));
 }
 
 fn parseVector(
-    allocator: Allocator,
+    arena: Allocator,
     name: []const u8,
     data: []const u8,
 ) !Vector {
@@ -86,9 +86,9 @@ fn parseVector(
                 } else if (mem.eql(u8, key, "identity")) {
                     const id = age.Identity.parse(value) catch
                         return error.InvalidIdentity;
-                    try identities.append(allocator, id);
+                    try identities.append(arena, id);
                 } else if (mem.eql(u8, key, "passphrase")) {
-                    try identities.append(allocator, .{
+                    try identities.append(arena, .{
                         .scrypt = .{ .password = value },
                     });
                 } else if (mem.eql(u8, key, "armored")) {
@@ -104,8 +104,8 @@ fn parseVector(
         }
         break;
     }
-    vector.identities = try identities.toOwnedSlice(allocator);
-    vector.file = if (compressed) try decompress(allocator, rest) else rest;
+    vector.identities = try identities.toOwnedSlice(arena);
+    vector.file = if (compressed) try decompress(arena, rest) else rest;
     return vector;
 }
 
@@ -117,7 +117,7 @@ const DecryptResult = union(enum) {
     armor_failure,
 };
 
-fn decodeArmor(allocator: Allocator, data: []const u8) !?[]u8 {
+fn decodeArmor(arena: Allocator, data: []const u8) !?[]u8 {
     var input: Io.Reader = .fixed(data);
     var decoder = age.armor.Decoder.init(&input);
     var out: std.ArrayList(u8) = .empty;
@@ -128,22 +128,22 @@ fn decodeArmor(allocator: Allocator, data: []const u8) !?[]u8 {
             error.ReadFailed => return error.ReadFailed,
         };
         if (n == 0) break;
-        try out.appendSlice(allocator, buf[0..n]);
+        try out.appendSlice(arena, buf[0..n]);
     }
-    return try out.toOwnedSlice(allocator);
+    return try out.toOwnedSlice(arena);
 }
 
 fn decrypt(
-    allocator: Allocator,
+    arena: Allocator,
     vector: Vector,
 ) !DecryptResult {
     var file = vector.file;
     if (vector.armored) {
-        file = try decodeArmor(allocator, file) orelse return .armor_failure;
+        file = try decodeArmor(arena, file) orelse return .armor_failure;
     }
     var input: Io.Reader = .fixed(file);
     var dec: age.Decryptor = undefined;
-    dec.initInto(allocator, &input, vector.identities) catch |err| return switch (err) {
+    dec.initInto(arena, &input, vector.identities) catch |err| return switch (err) {
         error.InvalidHeader, error.InvalidStanza, error.EmptyPassword => .header_failure,
         error.NoMatch => .no_match,
         error.BadMac => .hmac_failure,
@@ -162,9 +162,9 @@ fn decrypt(
             break;
         };
         if (n == 0) break;
-        try out.appendSlice(allocator, buf[0..n]);
+        try out.appendSlice(arena, buf[0..n]);
     }
-    return .{ .plaintext = .{ .bytes = try out.toOwnedSlice(allocator), .error_failed = failed } };
+    return .{ .plaintext = .{ .bytes = try out.toOwnedSlice(arena), .error_failed = failed } };
 }
 
 fn hash(bytes: []const u8) [Sha256.digest_length]u8 {
@@ -173,8 +173,8 @@ fn hash(bytes: []const u8) [Sha256.digest_length]u8 {
     return digest;
 }
 
-fn checkVector(allocator: Allocator, vector: Vector) !void {
-    const result = try decrypt(allocator, vector);
+fn checkVector(arena: Allocator, vector: Vector) !void {
+    const result = try decrypt(arena, vector);
     const wanted = vector.expect;
 
     switch (result) {
@@ -207,39 +207,39 @@ fn fail(vector: Vector, message: []const u8) error{TestFailed} {
     return error.TestFailed;
 }
 
-fn normalizeArmor(allocator: Allocator, data: []const u8) ![]u8 {
+fn normalizeArmor(arena: Allocator, data: []const u8) ![]u8 {
     const trimmed = mem.trim(u8, data, " \t\r\n\x0b\x0c");
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
         if (trimmed[i] == '\r' and i + 1 < trimmed.len and trimmed[i + 1] == '\n') continue;
-        try out.append(allocator, trimmed[i]);
+        try out.append(arena, trimmed[i]);
     }
-    try out.append(allocator, '\n');
-    return out.toOwnedSlice(allocator);
+    try out.append(arena, '\n');
+    return out.toOwnedSlice(arena);
 }
 
-fn checkRoundTrip(allocator: Allocator, vector: Vector) !void {
+fn checkRoundTrip(arena: Allocator, vector: Vector) !void {
     if (vector.armored) {
         if (vector.expect == .armor_failure) return;
-        const payload = try decodeArmor(allocator, vector.file) orelse
+        const payload = try decodeArmor(arena, vector.file) orelse
             return fail(vector, "armor round-trip decode failed");
-        var encoded: Io.Writer.Allocating = .init(allocator);
+        var encoded: Io.Writer.Allocating = .init(arena);
         defer encoded.deinit();
         var enc = age.armor.Encoder.init(&encoded.writer);
         try enc.writeAll(payload);
         try enc.finish();
-        const expected = try normalizeArmor(allocator, vector.file);
+        const expected = try normalizeArmor(arena, vector.file);
         if (!mem.eql(u8, expected, encoded.written()))
             return fail(vector, "armor encoding differs");
         return;
     }
     if (vector.expect == .header_failure or vector.expect == .armor_failure) return;
 
-    const parsed = age.format.parse(allocator, vector.file) catch
+    const parsed = age.format.parse(arena, vector.file) catch
         return fail(vector, "valid header did not parse");
-    const header = try age.format.marshal(allocator, parsed.header.stanzas, parsed.header.mac);
-    defer allocator.free(header);
+    const header = try age.format.marshal(arena, parsed.header.stanzas, parsed.header.mac);
+    defer arena.free(header);
     if (!mem.eql(u8, header, vector.file[0..parsed.consumed]))
         return fail(vector, "header encoding differs");
 
@@ -257,10 +257,10 @@ fn checkRoundTrip(allocator: Allocator, vector: Vector) !void {
     while (true) {
         const n = try dec.read(&buf);
         if (n == 0) break;
-        try plain.appendSlice(allocator, buf[0..n]);
+        try plain.appendSlice(arena, buf[0..n]);
     }
 
-    var ciphertext: Io.Writer.Allocating = .init(allocator);
+    var ciphertext: Io.Writer.Allocating = .init(arena);
     defer ciphertext.deinit();
     var enc = try age.stream.Encryptor.init(&ciphertext.writer, key);
     defer enc.deinit();

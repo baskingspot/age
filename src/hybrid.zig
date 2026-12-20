@@ -136,9 +136,11 @@ pub const Recipient = struct {
         return keytext.encode(dest, recipient_hrp, &self.key);
     }
 
+    /// Wrap `file_key` into one mlkem768x25519 stanza. The stanza is
+    /// allocated from `arena`; the caller frees the arena.
     pub fn wrap(
         self: *const Recipient,
-        allocator: Allocator,
+        arena: Allocator,
         file_key: keywrap.FileKey,
     ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
         var enc: [enc_len]u8 = undefined;
@@ -154,13 +156,13 @@ pub const Recipient = struct {
         ) catch return error.CryptoFailed;
 
         const enc_chars = base64.encodedLen(enc.len);
-        const args = try allocator.alloc([]const u8, 1);
-        errdefer allocator.free(args);
-        const enc_text = try allocator.alloc(u8, enc_chars);
-        errdefer allocator.free(enc_text);
+        const args = try arena.alloc([]const u8, 1);
+        errdefer arena.free(args);
+        const enc_text = try arena.alloc(u8, enc_chars);
+        errdefer arena.free(enc_text);
         _ = base64.encode(enc_text, sealed.enc);
         args[0] = enc_text;
-        const body = try allocator.alloc(u8, sealed_len);
+        const body = try arena.alloc(u8, sealed_len);
         @memcpy(body, sealed.ciphertext);
         return .{ .type = "mlkem768x25519", .args = args, .body = body };
     }

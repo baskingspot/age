@@ -31,10 +31,13 @@ pub const Recipient = struct {
 
     pub const Error = error{ OutOfMemory, CryptoFailed, EmptyPassword };
 
-    /// Wrap `file_key` into one scrypt stanza allocated from `allocator`.
+    /// Wrap `file_key` into one scrypt stanza. The stanza is allocated from
+    /// `arena`, while `gpa` backs the scrypt scratch that is freed before the
+    /// function returns.
     pub fn wrap(
         self: *const Recipient,
-        allocator: Allocator,
+        arena: Allocator,
+        gpa: Allocator,
         file_key: keywrap.FileKey,
     ) Error!format.Stanza {
         if (self.password.len == 0) return error.EmptyPassword;
@@ -48,7 +51,7 @@ pub const Recipient = struct {
         var key: keywrap.Key = undefined;
         defer std.crypto.secureZero(u8, &key);
         crypto.scrypt.kdf(
-            allocator,
+            gpa,
             &key,
             self.password,
             &full_salt,
@@ -62,19 +65,19 @@ pub const Recipient = struct {
         var wrapped: keywrap.Key = undefined;
         keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
 
-        const args = try allocator.alloc([]const u8, 2);
-        errdefer allocator.free(args);
-        const salt_text = try allocator.alloc(u8, salt_chars);
-        errdefer allocator.free(salt_text);
+        const args = try arena.alloc([]const u8, 2);
+        errdefer arena.free(args);
+        const salt_text = try arena.alloc(u8, salt_chars);
+        errdefer arena.free(salt_text);
         _ = base64.encode(salt_text, &salt);
         var factor_buf: [3]u8 = undefined;
         const factor_text = mem.print(&factor_buf, "{d}", .{self.work_factor}) catch
             unreachable;
-        const factor_arg = try allocator.dupe(u8, factor_text);
-        errdefer allocator.free(factor_arg);
+        const factor_arg = try arena.dupe(u8, factor_text);
+        errdefer arena.free(factor_arg);
         args[0] = salt_text;
         args[1] = factor_arg;
-        const body = try allocator.alloc(u8, keywrap.wrapped_len);
+        const body = try arena.alloc(u8, keywrap.wrapped_len);
         @memcpy(body, &wrapped);
         return .{ .type = "scrypt", .args = args, .body = body };
     }
@@ -104,7 +107,7 @@ pub const Identity = struct {
 
     pub fn unwrap(
         self: *const Identity,
-        allocator: Allocator,
+        gpa: Allocator,
         stanzas: []const format.Stanza,
     ) Error!?keywrap.FileKey {
         var scrypt_count: usize = 0;
@@ -114,13 +117,13 @@ pub const Identity = struct {
         if (scrypt_count == 0) return null;
         if (scrypt_count != 1 or stanzas.len != 1) return error.InvalidStanza;
         if (self.password.len == 0) return error.EmptyPassword;
-        const found = try self.unwrapOne(allocator, stanzas[0]);
+        const found = try self.unwrapOne(gpa, stanzas[0]);
         return found;
     }
 
     fn unwrapOne(
         self: *const Identity,
-        allocator: Allocator,
+        gpa: Allocator,
         stanza: format.Stanza,
     ) Error!?keywrap.FileKey {
         if (stanza.args.len != 2) return error.InvalidStanza;
@@ -139,7 +142,7 @@ pub const Identity = struct {
         var key: keywrap.Key = undefined;
         defer std.crypto.secureZero(u8, &key);
         crypto.scrypt.kdf(
-            allocator,
+            gpa,
             &key,
             self.password,
             &full_salt,

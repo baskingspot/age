@@ -87,25 +87,26 @@ pub const Identity = union(enum) {
 
 fn wrapRecipient(
     recipient: *const Recipient,
-    allocator: Allocator,
+    arena: Allocator,
+    gpa: Allocator,
     file_key: FileKey,
 ) error{ OutOfMemory, CryptoFailed, EmptyPassword }!format.Stanza {
     return switch (recipient.*) {
-        .x25519 => |*r| r.wrap(allocator, file_key),
-        .hybrid => |*r| r.wrap(allocator, file_key),
-        .scrypt => |*r| r.wrap(allocator, file_key),
+        .x25519 => |*r| r.wrap(arena, file_key),
+        .hybrid => |*r| r.wrap(arena, file_key),
+        .scrypt => |*r| r.wrap(arena, gpa, file_key),
     };
 }
 
 fn unwrapIdentity(
     identity: *const Identity,
-    allocator: Allocator,
+    gpa: Allocator,
     stanzas: []const format.Stanza,
 ) Identity.UnwrapError!?FileKey {
     return switch (identity.*) {
         .x25519 => |*id| id.unwrap(stanzas),
         .hybrid => |*id| id.unwrap(stanzas),
-        .scrypt => |*id| id.unwrap(allocator, stanzas),
+        .scrypt => |*id| id.unwrap(gpa, stanzas),
     };
 }
 
@@ -138,14 +139,17 @@ pub const Encryptor = struct {
 
     inner: stream.Encryptor,
 
+    /// Write the header and nonce to `writer`. `gpa` backs temporary header
+    /// construction and scrypt scratch; nothing allocated from it survives
+    /// the call.
     pub fn initInto(
         self: *Encryptor,
-        allocator: Allocator,
+        gpa: Allocator,
         writer: *Io.Writer,
         recipients: []const Recipient,
     ) InitError!void {
         try checkRecipients(recipients);
-        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        var arena_state: std.heap.ArenaAllocator = .init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
@@ -155,7 +159,7 @@ pub const Encryptor = struct {
 
         var stanzas: std.ArrayList(format.Stanza) = .empty;
         for (recipients) |*recipient| {
-            const stanza = try wrapRecipient(recipient, arena, file_key);
+            const stanza = try wrapRecipient(recipient, arena, gpa, file_key);
             try stanzas.append(arena, stanza);
         }
         const header = try format.encode(arena, file_key, stanzas.items);
@@ -170,12 +174,12 @@ pub const Encryptor = struct {
     }
 
     pub fn init(
-        allocator: Allocator,
+        gpa: Allocator,
         writer: *Io.Writer,
         recipients: []const Recipient,
     ) InitError!Encryptor {
         var self: Encryptor = undefined;
-        try self.initInto(allocator, writer, recipients);
+        try self.initInto(gpa, writer, recipients);
         return self;
     }
 
@@ -210,13 +214,16 @@ pub const Decryptor = struct {
 
     inner: stream.Decryptor,
 
+    /// Read and authenticate the header, then prepare to decrypt the payload.
+    /// `gpa` backs the temporary header and scrypt scratch; nothing allocated
+    /// from it survives the call.
     pub fn initInto(
         self: *Decryptor,
-        allocator: Allocator,
+        gpa: Allocator,
         reader: *Io.Reader,
         identities: []const Identity,
     ) InitError!void {
-        var arena_state: std.heap.ArenaAllocator = .init(allocator);
+        var arena_state: std.heap.ArenaAllocator = .init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
@@ -232,7 +239,7 @@ pub const Decryptor = struct {
 
         var file_key: ?FileKey = null;
         for (identities) |*identity| {
-            const unwrapped = unwrapIdentity(identity, allocator, parsed.header.stanzas);
+            const unwrapped = unwrapIdentity(identity, gpa, parsed.header.stanzas);
             const result = unwrapped catch |err| switch (err) {
                 error.InvalidStanza, error.EmptyPassword => return error.InvalidStanza,
                 error.OutOfMemory => return error.OutOfMemory,
@@ -260,12 +267,12 @@ pub const Decryptor = struct {
     }
 
     pub fn init(
-        allocator: Allocator,
+        gpa: Allocator,
         reader: *Io.Reader,
         identities: []const Identity,
     ) InitError!Decryptor {
         var self: Decryptor = undefined;
-        try self.initInto(allocator, reader, identities);
+        try self.initInto(gpa, reader, identities);
         return self;
     }
 
@@ -280,16 +287,16 @@ pub const Decryptor = struct {
 };
 
 test "encrypt through armor and decrypt" {
-    const allocator = testing.allocator;
+    const gpa = testing.allocator;
     const secret: x25519.SecretKey = @splat(0x11);
     const id = try x25519.Identity.fromSecret(secret);
     const recipients = [_]Recipient{.{ .x25519 = id.recipient() }};
     const identities = [_]Identity{.{ .x25519 = id }};
 
-    var armored: Io.Writer.Allocating = .init(allocator);
+    var armored: Io.Writer.Allocating = .init(gpa);
     defer armored.deinit();
     var arm: armor.Writer = .init(&armored.writer);
-    var enc = try Encryptor.init(allocator, arm.interface(), &recipients);
+    var enc = try Encryptor.init(gpa, arm.interface(), &recipients);
     defer enc.deinit();
     try enc.writeAll("hello armor world");
     try enc.finish();
@@ -297,7 +304,7 @@ test "encrypt through armor and decrypt" {
 
     var input: Io.Reader = .fixed(armored.written());
     var dec_armor: armor.Decoder = .init(&input);
-    var dec = try Decryptor.init(allocator, dec_armor.interface(), &identities);
+    var dec = try Decryptor.init(gpa, dec_armor.interface(), &identities);
     defer dec.deinit();
     var buf: [64]u8 = undefined;
     var total: usize = 0;
@@ -310,11 +317,11 @@ test "encrypt through armor and decrypt" {
 }
 
 test "hybrid and scrypt recipients round-trip" {
-    const allocator = testing.allocator;
+    const gpa = testing.allocator;
     const hybrid_id = try hybrid.Identity.fromSecret(@as(hybrid.Seed, @splat(0x33)));
     const hybrid_recipients = [_]Recipient{.{ .hybrid = hybrid_id.recipient() }};
     const hybrid_identities = [_]Identity{.{ .hybrid = hybrid_id }};
-    try roundTrip(allocator, &hybrid_recipients, &hybrid_identities, "hybrid payload");
+    try roundTrip(gpa, &hybrid_recipients, &hybrid_identities, "hybrid payload");
 
     const scrypt_recipients = [_]Recipient{.{
         .scrypt = .{ .password = "hunter2", .work_factor = 10 },
@@ -322,24 +329,24 @@ test "hybrid and scrypt recipients round-trip" {
     const scrypt_identities = [_]Identity{.{
         .scrypt = .{ .password = "hunter2" },
     }};
-    try roundTrip(allocator, &scrypt_recipients, &scrypt_identities, "scrypt payload");
+    try roundTrip(gpa, &scrypt_recipients, &scrypt_identities, "scrypt payload");
 }
 
 fn roundTrip(
-    allocator: Allocator,
+    gpa: Allocator,
     recipients: []const Recipient,
     identities: []const Identity,
     plaintext: []const u8,
 ) !void {
-    var ciphertext: Io.Writer.Allocating = .init(allocator);
+    var ciphertext: Io.Writer.Allocating = .init(gpa);
     defer ciphertext.deinit();
-    var enc = try Encryptor.init(allocator, &ciphertext.writer, recipients);
+    var enc = try Encryptor.init(gpa, &ciphertext.writer, recipients);
     defer enc.deinit();
     try enc.writeAll(plaintext);
     try enc.finish();
 
     var input: Io.Reader = .fixed(ciphertext.written());
-    var dec = try Decryptor.init(allocator, &input, identities);
+    var dec = try Decryptor.init(gpa, &input, identities);
     defer dec.deinit();
     var buf: [128]u8 = undefined;
     var total: usize = 0;

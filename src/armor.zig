@@ -267,8 +267,8 @@ fn writeDrain(w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.E
 const writer_vtable: Io.Writer.VTable = .{ .drain = writeDrain };
 
 test "Decoder interface streams through an Io.Reader" {
-    const allocator = testing.allocator;
-    var encoded: Io.Writer.Allocating = .init(allocator);
+    const gpa = testing.allocator;
+    var encoded: Io.Writer.Allocating = .init(gpa);
     defer encoded.deinit();
     var enc: Encoder = .init(&encoded.writer);
     try enc.writeAll("hello armor");
@@ -284,8 +284,8 @@ test "Decoder interface streams through an Io.Reader" {
 }
 
 test "armor round-trip" {
-    const allocator = testing.allocator;
-    var encoded: Io.Writer.Allocating = .init(allocator);
+    const gpa = testing.allocator;
+    var encoded: Io.Writer.Allocating = .init(gpa);
     defer encoded.deinit();
     var enc: Encoder = .init(&encoded.writer);
     try enc.writeAll("hello world");
