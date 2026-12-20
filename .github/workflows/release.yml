@@ -1,0 +1,18 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version without the leading v, such as 0.1.0
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: baskingspot/gh-actions/.github/workflows/release-library.yml@aaac88c6e515fef8f63e667605da5a8a2e18e9f4 # v0.14.1
+    with:
+      version: ${{ inputs.version }}
