@@ -171,13 +171,8 @@ fn hash(bytes: []const u8) [32]u8 {
     return digest;
 }
 
-fn checkVector(allocator: Allocator, name: []const u8, data: []const u8) !void {
-    var arena_state: std.heap.ArenaAllocator = .init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const vector = try parseVector(arena, name, data);
-    const result = try decrypt(arena, vector);
+fn checkVector(allocator: Allocator, vector: Vector) !void {
+    const result = try decrypt(allocator, vector);
     const wanted = vector.expect;
 
     switch (result) {
@@ -273,21 +268,21 @@ fn checkRoundTrip(allocator: Allocator, vector: Vector) !void {
         return fail(vector, "STREAM ciphertext differs");
 }
 
+fn checkEntry(name: []const u8, data: []const u8) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const vector = try parseVector(arena, name, data);
+    try checkVector(arena, vector);
+    try checkRoundTrip(arena, vector);
+}
+
 test "C2SP age test vectors" {
     var passed: usize = 0;
     var failures: usize = 0;
     for (vectors) |entry| {
-        checkVector(testing.allocator, entry.name, entry.data) catch |err| {
+        checkEntry(entry.name, entry.data) catch |err| {
             std.debug.print("vector {s} failed: {s}\n", .{ entry.name, @errorName(err) });
-            failures += 1;
-            continue;
-        };
-        var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
-        const vector = parseVector(arena, entry.name, entry.data) catch return error.InvalidVector;
-        checkRoundTrip(arena, vector) catch |err| {
-            std.debug.print("vector {s} round-trip failed: {s}\n", .{ entry.name, @errorName(err) });
             failures += 1;
             continue;
         };
