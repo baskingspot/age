@@ -38,3 +38,16 @@ To release, run `release-prep.py VERSION` in the repo, with the script from
 section into a dated heading, sets `.version` in `build.zig.zon`, and points the
 install command at the tag. The workflow changes no files and creates no commit,
 and it refuses a version the changelog does not carry. Do not tag by hand.
+
+## Test vectors
+
+`testkit/` is the C2SP CCTV age `testdata` directory, copied verbatim under its
+0BSD, CC0, or Unlicense terms. `testkit/vectors.zig` embeds every file; update
+that list when the vectors change. `tests/testkit.zig` runs each vector as a
+decryption and checks the armor, header, and STREAM round trips.
+
+## Dependency pins
+
+`crypto` is pinned to a commit because it has no release tag. `stdx` is pinned
+past v0.9.0 for `stdx.bech32`. Move both to release tags when stdx tags a
+release that carries bech32 and crypto tags one.

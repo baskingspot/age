@@ -1,0 +1,178 @@
+//! The `mlkem768x25519` (X-Wing) recipient and identity.
+//!
+//! The identity is 32 bytes written as uppercase Bech32 with HRP
+//! `AGE-SECRET-KEY-PQ-`; the recipient is the 1216-byte MLKEM768-X25519
+//! public key written with HRP `age1pq`. A stanza carries the HPKE
+//! encapsulated key and the file key sealed by HPKE base mode with
+//! HKDF-SHA-256 and ChaCha20-Poly1305.
+
+const std = @import("std");
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const testing = std.testing;
+
+const crypto = @import("crypto");
+const hpke = crypto.hpke;
+const suite = hpke.Suite.mlkem768x25519;
+const stdx = @import("stdx");
+const base64 = stdx.base64.standard_no_pad;
+
+const format = @import("format.zig");
+const keytext = @import("keytext.zig");
+
+const label = "age-encryption.org/mlkem768x25519";
+const identity_hrp = "AGE-SECRET-KEY-PQ-";
+const recipient_hrp = "age1pq";
+const identity_len = 32;
+const public_len = 1216;
+const enc_len = 1120;
+const file_key_len = 16;
+const sealed_len = 32;
+const x25519_tail = 32;
+
+/// An X-Wing identity: a 32-byte seed and its derived public key.
+pub const Identity = struct {
+    secret: [identity_len]u8,
+    public: [public_len]u8,
+
+    pub const Error = error{ CryptoFailed, InvalidKey };
+
+    pub fn fromSecret(secret: [identity_len]u8) Error!Identity {
+        var self: Identity = .{ .secret = secret, .public = undefined };
+        _ = hpke.kem.publicFromSecret(suite, &self.secret, &self.public) catch
+            return error.CryptoFailed;
+        return self;
+    }
+
+    pub fn generate() Error!Identity {
+        var secret: [identity_len]u8 = undefined;
+        crypto.entropy.fill(&secret);
+        return fromSecret(secret);
+    }
+
+    pub fn parse(text: []const u8) Error!Identity {
+        var secret: [identity_len]u8 = undefined;
+        _ = keytext.decode(identity_hrp, &secret, text) catch return error.InvalidKey;
+        return fromSecret(secret);
+    }
+
+    pub fn encode(self: *const Identity, dest: []u8) error{NoSpaceLeft}![]u8 {
+        return keytext.encode(dest, identity_hrp, &self.secret);
+    }
+
+    pub fn recipient(self: *const Identity) Recipient {
+        return .{ .key = self.public };
+    }
+
+    pub fn clear(self: *Identity) void {
+        std.crypto.secureZero(u8, &self.secret);
+    }
+
+    pub fn unwrap(
+        self: *const Identity,
+        stanzas: []const format.Stanza,
+    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+        for (stanzas) |stanza| {
+            if (!mem.eql(u8, stanza.type, "mlkem768x25519")) continue;
+            if (try self.unwrapOne(stanza)) |file_key| return file_key;
+        }
+        return null;
+    }
+
+    fn unwrapOne(
+        self: *const Identity,
+        stanza: format.Stanza,
+    ) error{ InvalidStanza, CryptoFailed }!?[16]u8 {
+        if (stanza.args.len != 1) return error.InvalidStanza;
+        var enc: [enc_len]u8 = undefined;
+        const decoded = base64.decode(&enc, stanza.args[0]) catch return error.InvalidStanza;
+        if (decoded.len != enc.len) return error.InvalidStanza;
+        if (stanza.body.len != sealed_len) return error.InvalidStanza;
+        try validateX25519Part(&enc);
+
+        var plaintext: [file_key_len]u8 = undefined;
+        _ = hpke.openBase(
+            suite,
+            &self.secret,
+            &enc,
+            label,
+            "",
+            stanza.body,
+            &plaintext,
+        ) catch return null;
+        return plaintext;
+    }
+};
+
+/// Reject an encapsulated key whose X25519 point is low-order before HPKE
+/// decapsulation collapses that failure into a generic one.
+fn validateX25519Part(enc: *const [enc_len]u8) error{InvalidStanza}!void {
+    const tail: *const [x25519_tail]u8 = enc[enc_len - x25519_tail ..][0..x25519_tail];
+    const probe_secret: [32]u8 = @splat(1);
+    var ours = crypto.x25519.privateKeyFromSecret(&probe_secret) catch
+        return error.InvalidStanza;
+    defer crypto.x25519.freeKey(&ours);
+    var peer = crypto.x25519.publicKeyFromRaw(tail) catch return error.InvalidStanza;
+    defer crypto.x25519.freeKey(&peer);
+    var shared: [32]u8 = undefined;
+    defer std.crypto.secureZero(u8, &shared);
+    crypto.x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.InvalidStanza;
+}
+
+/// An X-Wing public key.
+pub const Recipient = struct {
+    key: [public_len]u8,
+
+    pub fn parse(text: []const u8) error{InvalidKey}!Recipient {
+        var key: [public_len]u8 = undefined;
+        _ = keytext.decode(recipient_hrp, &key, text) catch return error.InvalidKey;
+        return .{ .key = key };
+    }
+
+    pub fn encode(self: *const Recipient, dest: []u8) error{NoSpaceLeft}![]u8 {
+        return keytext.encode(dest, recipient_hrp, &self.key);
+    }
+
+    pub fn wrap(
+        self: *const Recipient,
+        allocator: Allocator,
+        file_key: [file_key_len]u8,
+    ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
+        var enc: [enc_len]u8 = undefined;
+        var sealed_bytes: [sealed_len]u8 = undefined;
+        const sealed = hpke.sealBase(
+            suite,
+            &self.key,
+            label,
+            "",
+            &file_key,
+            &enc,
+            &sealed_bytes,
+        ) catch return error.CryptoFailed;
+
+        const enc_chars = base64.encodedLen(enc.len);
+        const args = try allocator.alloc([]const u8, 1);
+        errdefer allocator.free(args);
+        const enc_text = try allocator.alloc(u8, enc_chars);
+        errdefer allocator.free(enc_text);
+        _ = base64.encode(enc_text, sealed.enc);
+        args[0] = enc_text;
+        const body = try allocator.alloc(u8, sealed_len);
+        @memcpy(body, sealed.ciphertext);
+        return .{ .type = "mlkem768x25519", .args = args, .body = body };
+    }
+};
+
+test "hybrid key text round-trip" {
+    const secret: [32]u8 = @splat(0x24);
+    const id = try Identity.fromSecret(secret);
+    var id_buf: [96]u8 = undefined;
+    const id_text = try id.encode(&id_buf);
+    const parsed = try Identity.parse(id_text);
+    try testing.expectEqualSlices(u8, &id.secret, &parsed.secret);
+
+    var rec_buf: [2000]u8 = undefined;
+    const rec_text = try id.recipient().encode(&rec_buf);
+    const rec = try Recipient.parse(rec_text);
+    try testing.expectEqualSlices(u8, &id.public, &rec.key);
+}
