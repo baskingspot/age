@@ -7,6 +7,7 @@
 //! HKDF-SHA-256 and ChaCha20-Poly1305.
 
 const std = @import("std");
+const secureZero = std.crypto.secureZero;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const testing = std.testing;
@@ -68,7 +69,7 @@ pub const Identity = struct {
     }
 
     pub fn clear(self: *Identity) void {
-        std.crypto.secureZero(u8, &self.secret);
+        secureZero(u8, &self.secret);
     }
 
     pub fn unwrap(
@@ -118,7 +119,7 @@ fn validateX25519Part(enc: *const [enc_len]u8) error{InvalidStanza}!void {
     var peer = x25519.publicKeyFromRaw(tail) catch return error.InvalidStanza;
     defer x25519.freeKey(&peer);
     var shared: x25519.SharedSecret = undefined;
-    defer std.crypto.secureZero(u8, &shared);
+    defer secureZero(u8, &shared);
     x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.InvalidStanza;
 }
 

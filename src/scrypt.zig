@@ -7,6 +7,7 @@
 //! stanza in its header.
 
 const std = @import("std");
+const secureZero = std.crypto.secureZero;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const testing = std.testing;
@@ -49,7 +50,7 @@ pub const Recipient = struct {
         @memcpy(full_salt[label.len..], &salt);
 
         var key: keywrap.Key = undefined;
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
         crypto.scrypt.kdf(
             gpa,
             &key,
@@ -131,7 +132,7 @@ pub const Identity = struct {
 
         const log2_n: u8 = @intCast(work);
         var key: keywrap.Key = undefined;
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
         crypto.scrypt.kdf(
             gpa,
             &key,

@@ -4,6 +4,7 @@ const std = @import("std");
 const Io = std.Io;
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const posix = std.posix;
 
 const age = @import("age");
 const cli = @import("cli");
@@ -167,11 +168,11 @@ fn promptPassphrase(io: Io, arena: Allocator, prompt: []const u8) ![]u8 {
     const tty = Io.Dir.openFileAbsolute(io, "/dev/tty", .{}) catch
         return error.NoTerminal;
     defer tty.close(io);
-    const saved = std.posix.tcgetattr(tty.handle) catch return error.NoTerminal;
+    const saved = posix.tcgetattr(tty.handle) catch return error.NoTerminal;
     var quiet = saved;
     quiet.lflag.ECHO = false;
-    std.posix.tcsetattr(tty.handle, .NOW, quiet) catch return error.NoTerminal;
-    defer std.posix.tcsetattr(tty.handle, .NOW, saved) catch {};
+    posix.tcsetattr(tty.handle, .NOW, quiet) catch return error.NoTerminal;
+    defer posix.tcsetattr(tty.handle, .NOW, saved) catch {};
 
     err.writeAll(prompt);
     err.flush();

@@ -8,7 +8,9 @@
 const std = @import("std");
 const ascii = std.ascii;
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
+const secureZero = std.crypto.secureZero;
 const timing_safe = std.crypto.timing_safe;
+const ArenaAllocator = std.heap.ArenaAllocator;
 const Io = std.Io;
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -51,7 +53,7 @@ pub const Stanza = struct {
 /// `signed` stay valid until `deinit`. `signed` is the exact bytes through
 /// the closing `---`, which the HMAC covers.
 pub const Header = struct {
-    arena: std.heap.ArenaAllocator,
+    arena: ArenaAllocator,
     stanzas: []Stanza,
     mac: Mac,
     signed: []const u8,
@@ -170,7 +172,7 @@ fn findHeaderEnd(input: []const u8) ?usize {
 /// the offset of the first payload byte.
 pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
     const end = findHeaderEnd(input) orelse return error.InvalidHeader;
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    var arena_state: ArenaAllocator = .init(gpa);
     errdefer arena_state.deinit();
     const arena = arena_state.allocator();
     const owned = try arena.dupe(u8, input[0..end]);
@@ -261,7 +263,7 @@ pub fn macKey(file_key: keywrap.FileKey) keywrap.Key {
 /// Compute the header MAC over the exact signed bytes.
 pub fn mac(file_key: keywrap.FileKey, signed: []const u8) Mac {
     var key = macKey(file_key);
-    defer std.crypto.secureZero(u8, &key);
+    defer secureZero(u8, &key);
     var tag: Mac = undefined;
     hmac.create(&tag, signed, &key);
     return tag;
@@ -270,7 +272,7 @@ pub fn mac(file_key: keywrap.FileKey, signed: []const u8) Mac {
 /// Check a header MAC in constant time.
 pub fn verifyMac(file_key: keywrap.FileKey, header: *const Header) bool {
     var expected = mac(file_key, header.signed);
-    defer std.crypto.secureZero(u8, &expected);
+    defer secureZero(u8, &expected);
     return timing_safe.eql(Mac, expected, header.mac);
 }
 

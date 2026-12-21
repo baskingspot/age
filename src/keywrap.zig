@@ -5,6 +5,7 @@
 //! fresh per stanza, so the fixed nonce is safe.
 
 const std = @import("std");
+const secureZero = std.crypto.secureZero;
 const mem = std.mem;
 const testing = std.testing;
 
@@ -22,7 +23,7 @@ const file_key_len = @sizeOf(FileKey);
 /// Seal `file_key` into a caller buffer of 32 bytes.
 pub fn sealInto(key: Key, file_key: FileKey, out: *Key) error{AeadFailed}!void {
     var secret = key;
-    defer std.crypto.secureZero(u8, &secret);
+    defer secureZero(u8, &secret);
     var ctx = aead.init(.chacha20_poly1305, &secret) catch return error.AeadFailed;
     defer aead.deinit(&ctx);
     const nonce: aead.Nonce = @splat(0);
@@ -42,7 +43,7 @@ pub fn sealInto(key: Key, file_key: FileKey, out: *Key) error{AeadFailed}!void {
 /// is wrong or the body is malformed. `body` must be exactly 32 bytes.
 pub fn open(key: Key, body: []const u8) error{AeadFailed}!FileKey {
     var secret = key;
-    defer std.crypto.secureZero(u8, &secret);
+    defer secureZero(u8, &secret);
     if (body.len != wrapped_len) return error.AeadFailed;
     var ctx = aead.init(.chacha20_poly1305, &secret) catch return error.AeadFailed;
     defer aead.deinit(&ctx);
@@ -50,7 +51,7 @@ pub fn open(key: Key, body: []const u8) error{AeadFailed}!FileKey {
     var tag: aead.Tag = undefined;
     @memcpy(&tag, body[file_key_len..]);
     var file_key: FileKey = undefined;
-    errdefer std.crypto.secureZero(u8, mem.asBytes(&file_key));
+    errdefer secureZero(u8, mem.asBytes(&file_key));
     aead.decrypt(
         &ctx,
         &file_key,

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
+const secureZero = std.crypto.secureZero;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const testing = std.testing;
@@ -83,7 +84,7 @@ pub const Identity = struct {
     }
 
     pub fn clear(self: *Identity) void {
-        std.crypto.secureZero(u8, &self.secret);
+        secureZero(u8, &self.secret);
     }
 
     /// Try the stanzas. Returns `null` when none is addressed to this
@@ -114,13 +115,13 @@ pub const Identity = struct {
         var peer = x25519.publicKeyFromRaw(&share) catch return error.InvalidStanza;
         defer x25519.freeKey(&peer);
         var shared: SharedSecret = undefined;
-        defer std.crypto.secureZero(u8, &shared);
+        defer secureZero(u8, &shared);
         x25519.sharedSecretDerive(&ours, &peer, &shared) catch |err| switch (err) {
             error.IdentityElement => return error.InvalidStanza,
             else => return error.CryptoFailed,
         };
         var key = deriveKey(shared, share, self.public);
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
         const file_key = keywrap.open(key, stanza.body) catch return null;
         return file_key;
     }
@@ -155,10 +156,10 @@ pub const Recipient = struct {
         var peer = x25519.publicKeyFromRaw(&self.key) catch return error.CryptoFailed;
         defer x25519.freeKey(&peer);
         var shared: SharedSecret = undefined;
-        defer std.crypto.secureZero(u8, &shared);
+        defer secureZero(u8, &shared);
         x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.CryptoFailed;
         var key = deriveKey(shared, share, self.key);
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
 
         const args = try arena.alloc([]const u8, 1);
         errdefer arena.free(args);

@@ -12,8 +12,7 @@ const Io = std.Io;
 const mem = std.mem;
 const testing = std.testing;
 
-const stdx = @import("stdx");
-const base64 = stdx.base64.standard;
+const base64 = @import("stdx").base64.standard;
 
 /// The opening line of an armored file, for callers that detect armor.
 pub const begin_line = "-----BEGIN AGE ENCRYPTED FILE-----";

@@ -3,7 +3,7 @@
 const std = @import("std");
 const mem = std.mem;
 
-const stdx = @import("stdx");
+const bech32 = @import("stdx").bech32;
 
 pub const DecodeError = error{InvalidKey};
 
@@ -11,7 +11,7 @@ pub const DecodeError = error{InvalidKey};
 /// `dest` exactly; a longer or shorter payload is `error.InvalidKey`.
 pub fn decode(hrp: []const u8, dest: []u8, text: []const u8) DecodeError![]const u8 {
     var hrp_buf: [64]u8 = undefined;
-    const decoded = stdx.bech32.decode(&hrp_buf, dest, text) catch return error.InvalidKey;
+    const decoded = bech32.decode(&hrp_buf, dest, text) catch return error.InvalidKey;
     if (!mem.eql(u8, decoded.hrp, hrp)) return error.InvalidKey;
     if (decoded.data.len != dest.len) return error.InvalidKey;
     return decoded.data;
@@ -19,7 +19,7 @@ pub fn decode(hrp: []const u8, dest: []u8, text: []const u8) DecodeError![]const
 
 /// Encode `data` under `hrp` into `dest`, which must hold `encodedLen`.
 pub fn encode(dest: []u8, hrp: []const u8, data: []const u8) error{NoSpaceLeft}![]u8 {
-    return stdx.bech32.encode(dest, hrp, data) catch |err| switch (err) {
+    return bech32.encode(dest, hrp, data) catch |err| switch (err) {
         error.NoSpaceLeft => error.NoSpaceLeft,
         else => unreachable,
     };

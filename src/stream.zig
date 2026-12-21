@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
+const secureZero = std.crypto.secureZero;
 const Io = std.Io;
 const mem = std.mem;
 const testing = std.testing;
@@ -60,7 +61,7 @@ pub const Encryptor = struct {
 
     pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: keywrap.Key) Error!void {
         var key = payload_key;
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
         self.* = .{ .writer = writer, .ctx = ctx, .buf = undefined };
     }
@@ -73,7 +74,7 @@ pub const Encryptor = struct {
 
     pub fn deinit(self: *Encryptor) void {
         aead.deinit(&self.ctx);
-        std.crypto.secureZero(u8, &self.buf);
+        secureZero(u8, &self.buf);
         self.* = undefined;
     }
 
@@ -98,7 +99,7 @@ pub const Encryptor = struct {
 
     fn flush(self: *Encryptor, last: bool) Error!void {
         var out: [chunk_size + overhead]u8 = undefined;
-        defer std.crypto.secureZero(u8, &out);
+        defer secureZero(u8, &out);
         const nonce = nonceFor(self.counter, last);
         var tag: aead.Tag = undefined;
         aead.encrypt(
@@ -144,7 +145,7 @@ pub const Decryptor = struct {
 
     pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: keywrap.Key) Error!void {
         var key = payload_key;
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.ChunkFailed;
         self.* = .{ .reader = reader, .ctx = ctx, .cipher = undefined, .out = undefined };
     }
@@ -157,7 +158,7 @@ pub const Decryptor = struct {
 
     pub fn deinit(self: *Decryptor) void {
         aead.deinit(&self.ctx);
-        std.crypto.secureZero(u8, &self.out);
+        secureZero(u8, &self.out);
         self.* = undefined;
     }
 
