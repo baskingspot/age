@@ -16,13 +16,13 @@ test "encrypt and decrypt to an X25519 identity" {
 
     var ciphertext: Io.Writer.Allocating = .init(gpa);
     defer ciphertext.deinit();
-    var enc = try age.Encryptor.init(gpa, &ciphertext.writer, &recipients);
+    var enc: age.Encryptor = try .init(gpa, &ciphertext.writer, &recipients);
     defer enc.deinit();
     try enc.writeAll("the quick brown fox");
     try enc.finish();
 
     var input: Io.Reader = .fixed(ciphertext.written());
-    var dec = try age.Decryptor.init(gpa, &input, &identities);
+    var dec: age.Decryptor = try .init(gpa, &input, &identities);
     defer dec.deinit();
     var plain: [64]u8 = undefined;
     const n = try dec.read(&plain);
@@ -51,7 +51,7 @@ test "armored files stream through the armor writer" {
     var armored: Io.Writer.Allocating = .init(gpa);
     defer armored.deinit();
     var arm: age.armor.Writer = .init(&armored.writer);
-    var enc = try age.Encryptor.init(gpa, arm.interface(), &recipients);
+    var enc: age.Encryptor = try .init(gpa, arm.interface(), &recipients);
     defer enc.deinit();
     try enc.writeAll("armored payload");
     try enc.finish();
@@ -59,7 +59,7 @@ test "armored files stream through the armor writer" {
 
     var input: Io.Reader = .fixed(armored.written());
     var armor_decoder: age.armor.Decoder = .init(&input);
-    var dec = try age.Decryptor.init(gpa, armor_decoder.interface(), &identities);
+    var dec: age.Decryptor = try .init(gpa, armor_decoder.interface(), &identities);
     defer dec.deinit();
     var plain: [64]u8 = undefined;
     const n = try dec.read(&plain);
