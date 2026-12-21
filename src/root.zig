@@ -2,6 +2,9 @@
 //! recipients, the STREAM payload, and ASCII armor, as a sans-I/O library
 //! with a CLI on top.
 //!
+//! The format is specified at https://age-encryption.org/v1, with the
+//! reference implementation at https://github.com/FiloSottile/age.
+//!
 //! `Encryptor` and `Decryptor` stream a whole age file over a `std.Io`
 //! reader and writer. `format`, `stream`, and `armor` are the layers below
 //! them: parse and marshal the header, encrypt or decrypt one payload, and
