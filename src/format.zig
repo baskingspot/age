@@ -45,21 +45,19 @@ pub const Stanza = struct {
     body: []const u8,
 };
 
-/// A parsed header. `signed` is the exact bytes through the closing `---`,
-/// which the HMAC covers. `stanzas` and each body are allocated from the
-/// `gpa` passed to `parse`; free them with `deinit(gpa)`, or pass an arena
-/// and free the arena instead. `type`, `args`, and `signed` borrow the input.
+/// A parsed header. The header owns an arena holding its copy of the header
+/// bytes, the stanzas, the arguments, and the bodies, so `type`, `args`, and
+/// `signed` stay valid until `deinit`. `signed` is the exact bytes through
+/// the closing `---`, which the HMAC covers.
 pub const Header = struct {
+    arena: std.heap.ArenaAllocator,
     stanzas: []Stanza,
     mac: Mac,
     signed: []const u8,
 
-    pub fn deinit(self: *Header, gpa: Allocator) void {
-        for (self.stanzas) |stanza| {
-            gpa.free(stanza.body);
-            gpa.free(stanza.args);
-        }
-        gpa.free(self.stanzas);
+    /// Release the header's arena.
+    pub fn deinit(self: *Header) void {
+        self.arena.deinit();
         self.* = undefined;
     }
 };
@@ -163,27 +161,35 @@ fn checkBodyBytes(len: usize) ParseError!void {
     if (len > bytes_per_line) return error.InvalidHeader;
 }
 
-/// Parse a header from the front of `input`. The returned header borrows
-/// `input`; `consumed` is the offset of the first payload byte.
-pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
+fn findHeaderEnd(input: []const u8) ?usize {
     var pos: usize = 0;
-    const intro = nextLine(input, &pos) orelse return error.InvalidHeader;
+    _ = nextLine(input, &pos) orelse return null;
+    while (nextLine(input, &pos)) |line| {
+        if (line.len >= "---".len and mem.eql(u8, line[0.."---".len], "---")) return pos;
+    }
+    return null;
+}
+
+/// Parse a header from the front of `input`. The returned header owns
+/// everything it references through an arena backed by `gpa`; `consumed` is
+/// the offset of the first payload byte.
+pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
+    const end = findHeaderEnd(input) orelse return error.InvalidHeader;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const owned = try arena.dupe(u8, input[0..end]);
+
+    var pos: usize = 0;
+    const intro = nextLine(owned, &pos) orelse return error.InvalidHeader;
     if (!mem.eql(u8, intro, version_line ++ "\n")) return error.InvalidHeader;
 
     var stanzas: std.ArrayList(Stanza) = .empty;
-    errdefer {
-        for (stanzas.items) |s| {
-            gpa.free(s.body);
-            gpa.free(s.args);
-        }
-        stanzas.deinit(gpa);
-    }
-
-    var tag_bytes: [mac_len]u8 = undefined;
+    var tag_bytes: Mac = undefined;
     var signed_end: usize = 0;
     while (true) {
         const start = pos;
-        const line = nextLine(input, &pos) orelse return error.InvalidHeader;
+        const line = nextLine(owned, &pos) orelse return error.InvalidHeader;
         const text = line[0 .. line.len - 1];
         if (mem.startsWith(u8, text, "---")) {
             var arg_buf: [max_args][]const u8 = undefined;
@@ -197,18 +203,18 @@ pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
             break;
         }
         if (stanzas.items.len == max_stanzas) return error.InvalidHeader;
-        try stanzas.append(gpa, try parseStanza(gpa, text, input, &pos));
+        try stanzas.append(arena, try parseStanza(arena, text, owned, &pos));
     }
     if (stanzas.items.len == 0) return error.InvalidHeader;
 
-    const owned = try stanzas.toOwnedSlice(gpa);
     return .{
         .header = .{
-            .stanzas = owned,
+            .arena = arena_state,
+            .stanzas = try stanzas.toOwnedSlice(arena),
             .mac = tag_bytes,
-            .signed = input[0..signed_end],
+            .signed = owned[0..signed_end],
         },
-        .consumed = pos,
+        .consumed = end,
     };
 }
 
@@ -365,7 +371,7 @@ test "parse and marshal round-trip" {
     defer gpa.free(encoded);
 
     var parsed = try parse(gpa, encoded);
-    defer parsed.header.deinit(gpa);
+    defer parsed.header.deinit();
     try testing.expectEqual(encoded.len, parsed.consumed);
     try testing.expect(verifyMac(file_key, &parsed.header));
 

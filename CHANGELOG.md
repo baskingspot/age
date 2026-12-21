@@ -5,6 +5,10 @@ All notable changes to age are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `format.Header` owns an arena for its copy of the header bytes and stanzas. `format.parse` no longer borrows the input, and `Header.deinit` takes no allocator.
+
 ### Added
 
 - The age v1 library: `format`, `stream`, `armor`, `x25519`, `hybrid`, `scrypt`, and the `Encryptor` and `Decryptor` streaming entry points.

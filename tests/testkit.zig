@@ -236,8 +236,9 @@ fn checkRoundTrip(arena: Allocator, vector: Vector) !void {
     }
     if (vector.expect == .header_failure or vector.expect == .armor_failure) return;
 
-    const parsed = age.format.parse(arena, vector.file) catch
+    var parsed = age.format.parse(arena, vector.file) catch
         return fail(vector, "valid header did not parse");
+    defer parsed.header.deinit();
     const header = try age.format.marshal(arena, parsed.header.stanzas, parsed.header.mac);
     defer arena.free(header);
     if (!mem.eql(u8, header, vector.file[0..parsed.consumed]))

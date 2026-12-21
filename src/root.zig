@@ -225,12 +225,10 @@ pub const Decryptor = struct {
         reader: *Io.Reader,
         identities: []const Identity,
     ) InitError!void {
-        var arena_state: ArenaAllocator = .init(gpa);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
-
-        const header_bytes = try format.readHeader(arena, reader);
-        const parsed = try format.parse(arena, header_bytes);
+        const header_bytes = try format.readHeader(gpa, reader);
+        defer gpa.free(header_bytes);
+        var parsed = try format.parse(gpa, header_bytes);
+        defer parsed.header.deinit();
 
         var file_key: ?FileKey = null;
         for (identities) |*identity| {
