@@ -53,9 +53,10 @@ pub const Identity = union(enum) {
     hybrid: hybrid.Identity,
     scrypt: scrypt.Identity,
 
-    pub const Error = error{InvalidKey};
+    pub const Error = error{InvalidKey} || x25519.CryptoError || hybrid.CryptoError;
 
-    pub const UnwrapError = error{ InvalidStanza, OutOfMemory, CryptoFailed, EmptyPassword };
+    pub const UnwrapError = error{ InvalidStanza, EmptyPassword } ||
+        x25519.CryptoError || hybrid.X25519Error || scrypt.CryptoError;
 
     /// Parse `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...` identity text.
     pub fn parse(text: []const u8) Error!Identity {
@@ -87,12 +88,16 @@ pub const Identity = union(enum) {
     }
 };
 
+/// Errors a recipient can return while wrapping the file key.
+pub const WrapError = error{ OutOfMemory, EmptyPassword, AeadFailed } ||
+    x25519.CryptoError || hybrid.CryptoError || scrypt.CryptoError;
+
 fn wrapRecipient(
     recipient: *const Recipient,
     arena: Allocator,
     gpa: Allocator,
     file_key: FileKey,
-) error{ OutOfMemory, CryptoFailed, EmptyPassword }!format.Stanza {
+) WrapError!format.Stanza {
     return switch (recipient.*) {
         .x25519 => |*r| r.wrap(arena, file_key),
         .hybrid => |*r| r.wrap(arena, file_key),
@@ -135,9 +140,9 @@ pub const Encryptor = struct {
         IncompatibleRecipients,
         InvalidHeader,
         OutOfMemory,
-        CryptoFailed,
         EmptyPassword,
-    } || Io.Writer.Error;
+        AeadFailed,
+    } || x25519.CryptoError || hybrid.CryptoError || scrypt.CryptoError || Io.Writer.Error;
 
     inner: stream.Encryptor,
 
@@ -172,7 +177,7 @@ pub const Encryptor = struct {
         try writer.writeAll(&nonce);
         var payload_key = stream.deriveKey(file_key, nonce);
         defer secureZero(u8, &payload_key);
-        self.inner.initInto(writer, payload_key) catch return error.CryptoFailed;
+        try self.inner.initInto(writer, payload_key);
     }
 
     pub fn init(
@@ -209,9 +214,10 @@ pub const Decryptor = struct {
         BadMac,
         OutOfMemory,
         ReadFailed,
-        CryptoFailed,
         EmptyPassword,
-    };
+        AeadFailed,
+        EndOfStream,
+    } || x25519.CryptoError || hybrid.X25519Error || scrypt.CryptoError;
     pub const ReadError = stream.Decryptor.Error;
 
     inner: stream.Decryptor,
@@ -232,12 +238,7 @@ pub const Decryptor = struct {
 
         var file_key: ?FileKey = null;
         for (identities) |*identity| {
-            const unwrapped = unwrapIdentity(identity, gpa, parsed.header.stanzas);
-            const result = unwrapped catch |err| return switch (err) {
-                error.InvalidStanza, error.EmptyPassword => error.InvalidStanza,
-                error.OutOfMemory => error.OutOfMemory,
-                error.CryptoFailed => error.CryptoFailed,
-            };
+            const result = try unwrapIdentity(identity, gpa, parsed.header.stanzas);
             if (result) |key| {
                 file_key = key;
                 break;
@@ -250,13 +251,10 @@ pub const Decryptor = struct {
         if (!format.verifyMac(key, &parsed.header)) return error.BadMac;
 
         var nonce: stream.Nonce = undefined;
-        reader.readSliceAll(&nonce) catch |err| return switch (err) {
-            error.ReadFailed => error.ReadFailed,
-            else => error.InvalidHeader,
-        };
+        try reader.readSliceAll(&nonce);
         var payload_key = stream.deriveKey(key, nonce);
         defer secureZero(u8, &payload_key);
-        self.inner.initInto(reader, payload_key) catch return error.CryptoFailed;
+        try self.inner.initInto(reader, payload_key);
     }
 
     pub fn init(

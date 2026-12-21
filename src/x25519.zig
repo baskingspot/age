@@ -21,12 +21,19 @@ const format = @import("format.zig");
 const keytext = @import("keytext.zig");
 const keywrap = @import("keywrap.zig");
 
+/// Errors from the X25519 primitive.
+pub const CryptoError = x25519.Error;
 /// An X25519 public key.
 pub const PublicKey = crypto.x25519.PublicKey;
 /// An X25519 secret scalar.
 pub const SecretKey = crypto.x25519.SecretKey;
 /// An X25519 shared secret.
 pub const SharedSecret = crypto.x25519.SharedSecret;
+
+/// Errors from unwrapping an X25519 stanza.
+pub const UnwrapError = error{InvalidStanza} || CryptoError;
+/// Errors from wrapping a file key to an X25519 recipient.
+pub const WrapError = error{ OutOfMemory, AeadFailed } || CryptoError;
 
 const label = "age-encryption.org/v1/X25519";
 const identity_hrp = "AGE-SECRET-KEY-";
@@ -54,12 +61,12 @@ pub const Identity = struct {
     secret: SecretKey,
     public: PublicKey,
 
-    pub const Error = error{ CryptoFailed, InvalidKey };
+    pub const Error = CryptoError || error{InvalidKey};
 
     pub fn fromSecret(secret: SecretKey) Error!Identity {
-        var key = x25519.privateKeyFromSecret(&secret) catch return error.CryptoFailed;
+        var key = try x25519.privateKeyFromSecret(&secret);
         defer x25519.freeKey(&key);
-        const public = x25519.rawPublicKeyFromPrivate(&key) catch return error.CryptoFailed;
+        const public = try x25519.rawPublicKeyFromPrivate(&key);
         return .{ .secret = secret, .public = public };
     }
 
@@ -69,10 +76,11 @@ pub const Identity = struct {
         return fromSecret(secret);
     }
 
-    pub fn parse(text: []const u8) error{InvalidKey}!Identity {
+    pub fn parse(text: []const u8) Error!Identity {
         var secret: SecretKey = undefined;
         _ = keytext.decode(identity_hrp, &secret, text) catch return error.InvalidKey;
-        return fromSecret(secret) catch return error.InvalidKey;
+        const identity = try fromSecret(secret);
+        return identity;
     }
 
     pub fn encode(self: *const Identity, dest: []u8) error{NoSpaceLeft}![]u8 {
@@ -92,7 +100,7 @@ pub const Identity = struct {
     pub fn unwrap(
         self: *const Identity,
         stanzas: []const format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
+    ) UnwrapError!?keywrap.FileKey {
         for (stanzas) |stanza| {
             if (!mem.eql(u8, stanza.type, "X25519")) continue;
             if (try self.unwrapOne(stanza)) |file_key| return file_key;
@@ -103,23 +111,20 @@ pub const Identity = struct {
     fn unwrapOne(
         self: *const Identity,
         stanza: format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
+    ) UnwrapError!?keywrap.FileKey {
         if (stanza.args.len != 1) return error.InvalidStanza;
         var share: PublicKey = undefined;
         const decoded = base64.decode(&share, stanza.args[0]) catch return error.InvalidStanza;
         if (decoded.len != share.len) return error.InvalidStanza;
         if (stanza.body.len != keywrap.wrapped_len) return error.InvalidStanza;
 
-        var ours = x25519.privateKeyFromSecret(&self.secret) catch return error.CryptoFailed;
+        var ours = try x25519.privateKeyFromSecret(&self.secret);
         defer x25519.freeKey(&ours);
-        var peer = x25519.publicKeyFromRaw(&share) catch return error.InvalidStanza;
+        var peer = try x25519.publicKeyFromRaw(&share);
         defer x25519.freeKey(&peer);
         var shared: SharedSecret = undefined;
         defer secureZero(u8, &shared);
-        x25519.sharedSecretDerive(&ours, &peer, &shared) catch |err| switch (err) {
-            error.IdentityElement => return error.InvalidStanza,
-            else => return error.CryptoFailed,
-        };
+        try x25519.sharedSecretDerive(&ours, &peer, &shared);
         var key = deriveKey(shared, share, self.public);
         defer secureZero(u8, &key);
         const file_key = keywrap.open(key, stanza.body) catch return null;
@@ -147,17 +152,17 @@ pub const Recipient = struct {
         self: *const Recipient,
         arena: Allocator,
         file_key: keywrap.FileKey,
-    ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
+    ) WrapError!format.Stanza {
         var ephemeral: SecretKey = undefined;
         crypto.entropy.fill(&ephemeral);
-        var ours = x25519.privateKeyFromSecret(&ephemeral) catch return error.CryptoFailed;
+        var ours = try x25519.privateKeyFromSecret(&ephemeral);
         defer x25519.freeKey(&ours);
-        const share = x25519.rawPublicKeyFromPrivate(&ours) catch return error.CryptoFailed;
-        var peer = x25519.publicKeyFromRaw(&self.key) catch return error.CryptoFailed;
+        const share = try x25519.rawPublicKeyFromPrivate(&ours);
+        var peer = try x25519.publicKeyFromRaw(&self.key);
         defer x25519.freeKey(&peer);
         var shared: SharedSecret = undefined;
         defer secureZero(u8, &shared);
-        x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.CryptoFailed;
+        try x25519.sharedSecretDerive(&ours, &peer, &shared);
         var key = deriveKey(shared, share, self.key);
         defer secureZero(u8, &key);
 
@@ -168,7 +173,7 @@ pub const Recipient = struct {
         _ = base64.encode(share_text, &share);
         args[0] = share_text;
         var wrapped: keywrap.Key = undefined;
-        keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
+        try keywrap.sealInto(key, file_key, &wrapped);
         const body = try arena.alloc(u8, keywrap.wrapped_len);
         @memcpy(body, &wrapped);
         return .{ .type = "X25519", .args = args, .body = body };

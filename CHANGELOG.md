@@ -7,6 +7,7 @@ All notable changes to age are recorded here. The format follows
 
 ### Changed
 
+- Recipient, identity, and codec errors now propagate the underlying crypto and IO errors instead of collapsing them to `CryptoFailed`.
 - `format.Header` owns an arena for its copy of the header bytes and stanzas. `format.parse` no longer borrows the input, and `Header.deinit` takes no allocator.
 
 ### Added

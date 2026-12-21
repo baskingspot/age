@@ -51,6 +51,7 @@ pub fn deriveKey(file_key: keywrap.FileKey, nonce: Nonce) keywrap.Key {
 /// empty, and marks the stream closed.
 pub const Encryptor = struct {
     pub const Error = error{ AeadFailed, StreamClosed } || Io.Writer.Error;
+    pub const InitError = error{AeadFailed};
 
     writer: *Io.Writer,
     ctx: aead.Context,
@@ -59,14 +60,14 @@ pub const Encryptor = struct {
     counter: u88 = 0,
     finished: bool = false,
 
-    pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: keywrap.Key) Error!void {
+    pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: keywrap.Key) InitError!void {
         var key = payload_key;
         defer secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
         self.* = .{ .writer = writer, .ctx = ctx, .buf = undefined };
     }
 
-    pub fn init(writer: *Io.Writer, payload_key: keywrap.Key) Error!Encryptor {
+    pub fn init(writer: *Io.Writer, payload_key: keywrap.Key) InitError!Encryptor {
         var self: Encryptor = undefined;
         try self.initInto(writer, payload_key);
         return self;
@@ -132,6 +133,7 @@ pub const Decryptor = struct {
         EmptyChunk,
         ReadFailed,
     };
+    pub const InitError = error{AeadFailed};
 
     reader: *Io.Reader,
     ctx: aead.Context,
@@ -143,14 +145,14 @@ pub const Decryptor = struct {
     need_trail_check: bool = false,
     eof: bool = false,
 
-    pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: keywrap.Key) Error!void {
+    pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: keywrap.Key) InitError!void {
         var key = payload_key;
         defer secureZero(u8, &key);
-        const ctx = aead.init(.chacha20_poly1305, &key) catch return error.ChunkFailed;
+        const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
         self.* = .{ .reader = reader, .ctx = ctx, .cipher = undefined, .out = undefined };
     }
 
-    pub fn init(reader: *Io.Reader, payload_key: keywrap.Key) Error!Decryptor {
+    pub fn init(reader: *Io.Reader, payload_key: keywrap.Key) InitError!Decryptor {
         var self: Decryptor = undefined;
         try self.initInto(reader, payload_key);
         return self;

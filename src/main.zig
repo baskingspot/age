@@ -288,8 +288,9 @@ fn reportDecryptError(e: age.Decryptor.InitError) u8 {
         error.BadMac => "header authentication failed",
         error.OutOfMemory => "out of memory",
         error.ReadFailed => "read failed",
-        error.CryptoFailed => "crypto operation failed",
         error.EmptyPassword => "passphrase can't be empty",
+        error.EndOfStream => "unexpected end of file",
+        else => @errorName(e),
     };
     err.print("age: {s}\n", .{message});
     return 1;

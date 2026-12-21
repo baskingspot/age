@@ -24,13 +24,15 @@ const salt_len = 16;
 const salt_chars = base64.encodedLen(salt_len);
 const default_work_factor: u8 = 18;
 const default_max_work_factor: u8 = 22;
+/// Errors from the scrypt KDF.
+pub const CryptoError = crypto.scrypt.Error;
 
 /// A passphrase recipient. `password` is borrowed.
 pub const Recipient = struct {
     password: []const u8,
     work_factor: u8 = default_work_factor,
 
-    pub const Error = error{ OutOfMemory, CryptoFailed, EmptyPassword };
+    pub const Error = CryptoError || error{ EmptyPassword, AeadFailed };
 
     /// Wrap `file_key` into one scrypt stanza. The stanza is allocated from
     /// `arena`, while `gpa` backs the scrypt scratch that is freed before the
@@ -51,20 +53,17 @@ pub const Recipient = struct {
 
         var key: keywrap.Key = undefined;
         defer secureZero(u8, &key);
-        crypto.scrypt.kdf(
+        try crypto.scrypt.kdf(
             gpa,
             &key,
             self.password,
             &full_salt,
             .{ .log2_n = self.work_factor, .r = 8, .p = 1 },
             default_max_work_factor,
-        ) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return error.CryptoFailed,
-        };
+        );
 
         var wrapped: keywrap.Key = undefined;
-        keywrap.sealInto(key, file_key, &wrapped) catch return error.CryptoFailed;
+        try keywrap.sealInto(key, file_key, &wrapped);
 
         const args = try arena.alloc([]const u8, 2);
         errdefer arena.free(args);
@@ -95,7 +94,7 @@ pub const Identity = struct {
     password: []const u8,
     max_work_factor: u8 = default_max_work_factor,
 
-    pub const Error = error{ InvalidStanza, OutOfMemory, CryptoFailed, EmptyPassword };
+    pub const Error = CryptoError || error{ InvalidStanza, EmptyPassword };
 
     pub fn unwrap(
         self: *const Identity,
@@ -133,17 +132,14 @@ pub const Identity = struct {
         const log2_n: u8 = @intCast(work);
         var key: keywrap.Key = undefined;
         defer secureZero(u8, &key);
-        crypto.scrypt.kdf(
+        try crypto.scrypt.kdf(
             gpa,
             &key,
             self.password,
             &full_salt,
             .{ .log2_n = log2_n, .r = 8, .p = 1 },
             self.max_work_factor,
-        ) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => return error.InvalidStanza,
-        };
+        );
         const file_key = keywrap.open(key, stanza.body) catch return null;
         return file_key;
     }

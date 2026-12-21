@@ -25,6 +25,14 @@ const keywrap = @import("keywrap.zig");
 
 /// A 32-byte X-Wing secret seed.
 pub const Seed = [32]u8;
+/// Errors from HPKE.
+pub const CryptoError = hpke.Error;
+/// Errors from the X25519 primitive.
+pub const X25519Error = x25519.Error;
+/// Errors from unwrapping an mlkem768x25519 stanza.
+pub const UnwrapError = error{InvalidStanza} || X25519Error;
+/// Errors from wrapping a file key to an mlkem768x25519 recipient.
+pub const WrapError = error{OutOfMemory} || CryptoError;
 
 const label = "age-encryption.org/mlkem768x25519";
 const identity_hrp = "AGE-SECRET-KEY-PQ-";
@@ -39,12 +47,11 @@ pub const Identity = struct {
     secret: Seed,
     public: [public_len]u8,
 
-    pub const Error = error{ CryptoFailed, InvalidKey };
+    pub const Error = CryptoError || error{InvalidKey};
 
     pub fn fromSecret(secret: Seed) Error!Identity {
         var self: Identity = .{ .secret = secret, .public = undefined };
-        _ = hpke.kem.publicFromSecret(suite, &self.secret, &self.public) catch
-            return error.CryptoFailed;
+        _ = try hpke.kem.publicFromSecret(suite, &self.secret, &self.public);
         return self;
     }
 
@@ -54,10 +61,11 @@ pub const Identity = struct {
         return fromSecret(secret);
     }
 
-    pub fn parse(text: []const u8) error{InvalidKey}!Identity {
+    pub fn parse(text: []const u8) Error!Identity {
         var secret: Seed = undefined;
         _ = keytext.decode(identity_hrp, &secret, text) catch return error.InvalidKey;
-        return fromSecret(secret) catch return error.InvalidKey;
+        const identity = try fromSecret(secret);
+        return identity;
     }
 
     pub fn encode(self: *const Identity, dest: []u8) error{NoSpaceLeft}![]u8 {
@@ -75,7 +83,7 @@ pub const Identity = struct {
     pub fn unwrap(
         self: *const Identity,
         stanzas: []const format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
+    ) UnwrapError!?keywrap.FileKey {
         for (stanzas) |stanza| {
             if (!mem.eql(u8, stanza.type, "mlkem768x25519")) continue;
             if (try self.unwrapOne(stanza)) |file_key| return file_key;
@@ -86,7 +94,7 @@ pub const Identity = struct {
     fn unwrapOne(
         self: *const Identity,
         stanza: format.Stanza,
-    ) error{ InvalidStanza, CryptoFailed }!?keywrap.FileKey {
+    ) UnwrapError!?keywrap.FileKey {
         if (stanza.args.len != 1) return error.InvalidStanza;
         var enc: [enc_len]u8 = undefined;
         const decoded = base64.decode(&enc, stanza.args[0]) catch return error.InvalidStanza;
@@ -110,17 +118,16 @@ pub const Identity = struct {
 
 /// Reject an encapsulated key whose X25519 point is low-order before HPKE
 /// decapsulation collapses that failure into a generic one.
-fn validateX25519Part(enc: *const [enc_len]u8) error{InvalidStanza}!void {
+fn validateX25519Part(enc: *const [enc_len]u8) X25519Error!void {
     const tail: *const [x25519_tail]u8 = enc[enc_len - x25519_tail ..][0..x25519_tail];
     const probe_secret: x25519.SecretKey = @splat(1);
-    var ours = x25519.privateKeyFromSecret(&probe_secret) catch
-        return error.InvalidStanza;
+    var ours = try x25519.privateKeyFromSecret(&probe_secret);
     defer x25519.freeKey(&ours);
-    var peer = x25519.publicKeyFromRaw(tail) catch return error.InvalidStanza;
+    var peer = try x25519.publicKeyFromRaw(tail);
     defer x25519.freeKey(&peer);
     var shared: x25519.SharedSecret = undefined;
     defer secureZero(u8, &shared);
-    x25519.sharedSecretDerive(&ours, &peer, &shared) catch return error.InvalidStanza;
+    try x25519.sharedSecretDerive(&ours, &peer, &shared);
 }
 
 /// An X-Wing public key.
@@ -143,10 +150,10 @@ pub const Recipient = struct {
         self: *const Recipient,
         arena: Allocator,
         file_key: keywrap.FileKey,
-    ) error{ CryptoFailed, OutOfMemory }!format.Stanza {
+    ) WrapError!format.Stanza {
         var enc: [enc_len]u8 = undefined;
         var sealed_bytes: [sealed_len]u8 = undefined;
-        const sealed = hpke.sealBase(
+        const sealed = try hpke.sealBase(
             suite,
             &self.key,
             label,
@@ -154,7 +161,7 @@ pub const Recipient = struct {
             &file_key,
             &enc,
             &sealed_bytes,
-        ) catch return error.CryptoFailed;
+        );
 
         const enc_chars = base64.encodedLen(enc.len);
         const args = try arena.alloc([]const u8, 1);
