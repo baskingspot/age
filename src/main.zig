@@ -250,7 +250,7 @@ fn decryptFile(
         return ioFault("reading input", e);
     var armor_decoder: age.armor.Decoder = undefined;
     const input: *Io.Reader = if (armored) blk: {
-        armor_decoder = age.armor.Decoder.init(&source_reader.interface);
+        armor_decoder = .init(&source_reader.interface);
         break :blk armor_decoder.interface();
     } else &source_reader.interface;
 
@@ -344,7 +344,7 @@ fn encryptFile(
 
     var armor_writer: age.armor.Writer = undefined;
     const output: *Io.Writer = if (opts.armor) blk: {
-        armor_writer = age.armor.Writer.init(&dest_writer.interface);
+        armor_writer = .init(&dest_writer.interface);
         break :blk armor_writer.interface();
     } else &dest_writer.interface;
 

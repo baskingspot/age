@@ -61,7 +61,7 @@ The payload starts with a 16-byte nonce followed by 64 KiB chunks, each encrypte
 `age.Encryptor` and `age.Decryptor` combine the header, recipient wrapping, the nonce, and the payload stream. `Encryptor.init` writes the header and nonce immediately, then `writeAll` and `finish` stream plaintext. `Decryptor.init` reads the header, unwraps a file key, checks the MAC, reads the nonce, and then `read` returns plaintext. Both take a `gpa` that backs temporary header construction and scrypt scratch only; nothing allocated from it survives `init`.
 
 ```zig
-var enc = try age.Encryptor.init(gpa, &writer, recipients);
+var enc: age.Encryptor = try .init(gpa, &writer, recipients);
 defer enc.deinit();
 try enc.writeAll(plaintext);
 try enc.finish();
@@ -104,7 +104,7 @@ The decoder accepts LF and CRLF line endings, ignores up to 1024 bytes of whites
 
 ```zig
 var arm: age.armor.Writer = .init(&writer);
-var enc = try age.Encryptor.init(gpa, arm.interface(), &recipients);
+var enc: age.Encryptor = try .init(gpa, arm.interface(), &recipients);
 try enc.writeAll(plaintext);
 try enc.finish();
 try arm.finish();

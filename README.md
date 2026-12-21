@@ -12,7 +12,7 @@ age is Filippo Valsorda's file encryption format, published at [age-encryption.o
 ```zig
 const age = @import("age");
 
-var enc = try age.Encryptor.init(gpa, &writer, recipients);
+var enc: age.Encryptor = try .init(gpa, &writer, recipients);
 try enc.writeAll(plaintext);
 try enc.finish();
 ```

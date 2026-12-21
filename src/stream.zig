@@ -260,7 +260,7 @@ test "STREAM round-trip across chunk boundaries" {
 
     var ciphertext: Io.Writer.Allocating = .init(gpa);
     defer ciphertext.deinit();
-    var enc = try Encryptor.init(&ciphertext.writer, key);
+    var enc: Encryptor = try .init(&ciphertext.writer, key);
     defer enc.deinit();
     const plaintext = "the quick brown fox jumps over the lazy dog";
     try enc.writeAll(plaintext[0..10]);
@@ -268,7 +268,7 @@ test "STREAM round-trip across chunk boundaries" {
     try enc.finish();
 
     var reader: Io.Reader = .fixed(ciphertext.written());
-    var dec = try Decryptor.init(&reader, key);
+    var dec: Decryptor = try .init(&reader, key);
     defer dec.deinit();
     var out: [128]u8 = undefined;
     var total: usize = 0;

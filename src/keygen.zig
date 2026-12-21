@@ -108,7 +108,7 @@ fn run(init: std.process.Init) !u8 {
             try content.append(arena, '\n');
         }
     } else {
-        const identity = try age.hybrid.Identity.generate();
+        const identity: age.hybrid.Identity = try .generate();
         var id_buf: [128]u8 = undefined;
         const id_text = try identity.encode(&id_buf);
         var rec_buf: [2048]u8 = undefined;

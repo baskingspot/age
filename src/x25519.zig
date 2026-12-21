@@ -182,14 +182,14 @@ pub const Recipient = struct {
 
 test "identity and recipient text round-trip" {
     const secret: SecretKey = @splat(0x42);
-    const id = try Identity.fromSecret(secret);
+    const id: Identity = try .fromSecret(secret);
     var id_buf: [80]u8 = undefined;
     const id_text = try id.encode(&id_buf);
-    const parsed = try Identity.parse(id_text);
+    const parsed: Identity = try .parse(id_text);
     try testing.expectEqualSlices(u8, &id.secret, &parsed.secret);
 
     var rec_buf: [80]u8 = undefined;
     const rec_text = try id.recipient().encode(&rec_buf);
-    const rec = try Recipient.parse(rec_text);
+    const rec: Recipient = try .parse(rec_text);
     try testing.expectEqualSlices(u8, &id.public, &rec.key);
 }
