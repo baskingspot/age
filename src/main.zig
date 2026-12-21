@@ -13,7 +13,7 @@ const out = stdx.stdio.out;
 
 const version = "0.0.0";
 const max_text_file = 1 << 20;
-const armor_peek = 2048;
+const armor_peek = age.armor.max_whitespace + age.armor.begin_line.len;
 
 const usage_text =
     \\Usage:

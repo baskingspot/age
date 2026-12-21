@@ -24,8 +24,3 @@ pub fn encode(dest: []u8, hrp: []const u8, data: []const u8) error{NoSpaceLeft}!
         else => unreachable,
     };
 }
-
-/// The bytes `encode` writes for `hrp` and `data_len` bytes.
-pub fn encodedLen(hrp_len: usize, data_len: usize) usize {
-    return stdx.bech32.encodedLen(hrp_len, data_len);
-}

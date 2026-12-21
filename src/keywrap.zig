@@ -19,15 +19,13 @@ pub const Key = [32]u8;
 pub const wrapped_len = @sizeOf(Key);
 const file_key_len = @sizeOf(FileKey);
 
-const Nonce = [aead.nonce_len]u8;
-
 /// Seal `file_key` into a caller buffer of 32 bytes.
 pub fn sealInto(key: Key, file_key: FileKey, out: *Key) error{AeadFailed}!void {
     var secret = key;
     defer std.crypto.secureZero(u8, &secret);
     var ctx = aead.init(.chacha20_poly1305, &secret) catch return error.AeadFailed;
     defer aead.deinit(&ctx);
-    const nonce: Nonce = @splat(0);
+    const nonce: aead.Nonce = @splat(0);
     var tag: aead.Tag = undefined;
     aead.encrypt(
         &ctx,
@@ -48,7 +46,7 @@ pub fn open(key: Key, body: []const u8) error{AeadFailed}!FileKey {
     if (body.len != wrapped_len) return error.AeadFailed;
     var ctx = aead.init(.chacha20_poly1305, &secret) catch return error.AeadFailed;
     defer aead.deinit(&ctx);
-    const nonce: Nonce = @splat(0);
+    const nonce: aead.Nonce = @splat(0);
     var tag: aead.Tag = undefined;
     @memcpy(&tag, body[file_key_len..]);
     var file_key: FileKey = undefined;

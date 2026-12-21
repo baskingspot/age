@@ -28,9 +28,9 @@ pub const Seed = [32]u8;
 const label = "age-encryption.org/mlkem768x25519";
 const identity_hrp = "AGE-SECRET-KEY-PQ-";
 const recipient_hrp = "age1pq";
-const public_len = 1216;
-const enc_len = 1120;
-const sealed_len = 32;
+const public_len = suite.publicKeyLen();
+const enc_len = suite.encLen();
+const sealed_len = @sizeOf(keywrap.FileKey) + crypto.aead.tag_len;
 const x25519_tail = @sizeOf(x25519.PublicKey);
 
 /// An X-Wing identity: a 32-byte seed and its derived public key.

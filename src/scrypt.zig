@@ -20,7 +20,7 @@ const keywrap = @import("keywrap.zig");
 
 const label = "age-encryption.org/v1/scrypt";
 const salt_len = 16;
-const salt_chars = 22;
+const salt_chars = base64.encodedLen(salt_len);
 const default_work_factor: u8 = 18;
 const default_max_work_factor: u8 = 22;
 
@@ -84,18 +84,9 @@ pub const Recipient = struct {
 };
 
 fn parseWorkFactor(text: []const u8) ?u32 {
-    if (text.len == 0) return null;
-    if (text[0] < '1' or text[0] > '9') return null;
-    var value: u32 = 0;
-    for (text) |c| {
-        if (c < '0' or c > '9') return null;
-        const mul = @mulWithOverflow(value, 10);
-        if (mul[1] != 0) return null;
-        const add = @addWithOverflow(mul[0], c - '0');
-        if (add[1] != 0) return null;
-        value = add[0];
-    }
-    return value;
+    // ABNF: ^[1-9][0-9]*$. std.fmt.parseInt handles the digits and overflow.
+    if (text.len == 0 or text[0] < '1' or text[0] > '9') return null;
+    return std.fmt.parseInt(u32, text, 10) catch null;
 }
 
 /// A passphrase identity. `password` is borrowed.

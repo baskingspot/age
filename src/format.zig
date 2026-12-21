@@ -6,6 +6,7 @@
 //! computes the HMAC key and tag the closing line carries.
 
 const std = @import("std");
+const ascii = std.ascii;
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
 const timing_safe = std.crypto.timing_safe;
 const Io = std.Io;
@@ -35,7 +36,7 @@ pub const Mac = [mac_len]u8;
 
 const columns_per_line = 64;
 const bytes_per_line = 48;
-const mac_chars = 43;
+const mac_chars = base64.encodedLen(mac_len);
 
 /// One recipient stanza. Slices borrow the parsed input or the caller's wrap
 /// buffers.
@@ -87,10 +88,11 @@ fn nextLine(input: []const u8, pos: *usize) ?[]const u8 {
     return input[start .. end + 1];
 }
 
-fn isPrintable(arg: []const u8) bool {
+/// ABNF VCHAR arguments: one or more visible characters, no spaces.
+fn isVcharString(arg: []const u8) bool {
     if (arg.len == 0) return false;
     for (arg) |c| {
-        if (c < 33 or c > 126) return false;
+        if (!ascii.isGraphical(c)) return false;
     }
     return true;
 }
@@ -107,7 +109,7 @@ fn splitArgs(text: []const u8, buf: *[max_args][]const u8) ParseError!SplitArgs 
     while (true) {
         const next = mem.findScalar(u8, rest, ' ');
         const arg = if (next) |i| rest[0..i] else rest;
-        if (!isPrintable(arg) or count == max_args) return error.InvalidHeader;
+        if (!isVcharString(arg) or count == max_args) return error.InvalidHeader;
         buf[count] = arg;
         count += 1;
         if (next) |i| {
@@ -115,13 +117,6 @@ fn splitArgs(text: []const u8, buf: *[max_args][]const u8) ParseError!SplitArgs 
         } else break;
     }
     return .{ .prefix = prefix, .args = buf[0..count] };
-}
-
-fn decodeFixed(dest: []u8, text: []const u8) ParseError![]const u8 {
-    if (text.len > base64.encodedLen(dest.len)) return error.InvalidHeader;
-    const out = base64.decode(dest, text) catch return error.InvalidHeader;
-    if (out.len != dest.len) return error.InvalidHeader;
-    return out;
 }
 
 fn parseStanza(
@@ -197,8 +192,8 @@ pub fn parse(gpa: Allocator, input: []const u8) ParseError!Parsed {
             if (!mem.eql(u8, split.prefix, "---") or split.args.len != 1) {
                 return error.InvalidHeader;
             }
-            if (split.args[0].len != mac_chars) return error.InvalidHeader;
-            _ = try decodeFixed(&tag_bytes, split.args[0]);
+            tag_bytes = base64.decodeExact(mac_len, split.args[0]) catch
+                return error.InvalidHeader;
             signed_end = start + "---".len;
             break;
         }
@@ -280,9 +275,9 @@ pub fn verifyMac(file_key: keywrap.FileKey, header: *const Header) bool {
 }
 
 fn checkStanza(stanza: Stanza) ParseError!void {
-    if (!isPrintable(stanza.type)) return error.InvalidHeader;
+    if (!isVcharString(stanza.type)) return error.InvalidHeader;
     for (stanza.args) |arg| {
-        if (!isPrintable(arg)) return error.InvalidHeader;
+        if (!isVcharString(arg)) return error.InvalidHeader;
     }
 }
 

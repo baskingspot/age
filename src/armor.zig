@@ -20,8 +20,8 @@ pub const begin_line = "-----BEGIN AGE ENCRYPTED FILE-----";
 pub const end_line = "-----END AGE ENCRYPTED FILE-----";
 const columns = 64;
 const bytes_per_line = 48;
-const max_whitespace = 1024;
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// The whitespace budget before the header and after the footer.
+pub const max_whitespace = 1024;
 
 fn allWhitespace(bytes: []const u8) bool {
     for (bytes) |c| {
@@ -141,10 +141,8 @@ pub const Encoder = struct {
     writer: *Io.Writer,
     started: bool = false,
     finished: bool = false,
-    carry: [3]u8 = undefined,
-    carry_len: u8 = 0,
-    line: [columns]u8 = undefined,
-    line_len: u8 = 0,
+    pending: [bytes_per_line]u8 = undefined,
+    pending_len: u8 = 0,
 
     pub fn init(writer: *Io.Writer) Encoder {
         return .{ .writer = writer };
@@ -156,36 +154,26 @@ pub const Encoder = struct {
         self.started = true;
     }
 
-    fn emit(self: *Encoder, c0: u8, c1: u8, c2: u8, c3: u8) Io.Writer.Error!void {
-        const chars = [4]u8{ c0, c1, c2, c3 };
-        for (chars) |c| {
-            self.line[self.line_len] = c;
-            self.line_len += 1;
-            if (self.line_len == columns) {
-                try self.writer.writeAll(&self.line);
-                try self.writer.writeByte('\n');
-                self.line_len = 0;
-            }
-        }
-    }
-
-    fn group(self: *Encoder, b0: u8, b1: u8, b2: u8) Io.Writer.Error!void {
-        try self.emit(
-            alphabet[b0 >> 2],
-            alphabet[((b0 & 0x03) << 4) | (b1 >> 4)],
-            alphabet[((b1 & 0x0f) << 2) | (b2 >> 6)],
-            alphabet[b2 & 0x3f],
-        );
+    fn writeBlock(self: *Encoder, block: []const u8) Io.Writer.Error!void {
+        var encoded_buf: [columns]u8 = undefined;
+        const encoded = base64.encode(&encoded_buf, block);
+        try self.writer.writeAll(encoded);
+        try self.writer.writeByte('\n');
     }
 
     pub fn writeAll(self: *Encoder, input: []const u8) Io.Writer.Error!void {
         try self.start();
-        for (input) |byte| {
-            self.carry[self.carry_len] = byte;
-            self.carry_len += 1;
-            if (self.carry_len == 3) {
-                try self.group(self.carry[0], self.carry[1], self.carry[2]);
-                self.carry_len = 0;
+        var rest = input;
+        while (rest.len > 0) {
+            const space = bytes_per_line - @as(usize, self.pending_len);
+            const take = @min(space, rest.len);
+            const offset = @as(usize, self.pending_len);
+            @memcpy(self.pending[offset..][0..take], rest[0..take]);
+            self.pending_len = @intCast(offset + take);
+            rest = rest[take..];
+            if (self.pending_len == bytes_per_line) {
+                try self.writeBlock(&self.pending);
+                self.pending_len = 0;
             }
         }
     }
@@ -193,28 +181,9 @@ pub const Encoder = struct {
     pub fn finish(self: *Encoder) Io.Writer.Error!void {
         if (self.finished) return;
         try self.start();
-        if (self.carry_len == 1) {
-            const b0 = self.carry[0];
-            try self.emit(
-                alphabet[b0 >> 2],
-                alphabet[(b0 & 0x03) << 4],
-                '=',
-                '=',
-            );
-        } else if (self.carry_len == 2) {
-            const b0 = self.carry[0];
-            const b1 = self.carry[1];
-            try self.emit(
-                alphabet[b0 >> 2],
-                alphabet[((b0 & 0x03) << 4) | (b1 >> 4)],
-                alphabet[(b1 & 0x0f) << 2],
-                '=',
-            );
-        }
-        if (self.line_len > 0) {
-            try self.writer.writeAll(self.line[0..self.line_len]);
-            try self.writer.writeByte('\n');
-            self.line_len = 0;
+        if (self.pending_len > 0) {
+            try self.writeBlock(self.pending[0..self.pending_len]);
+            self.pending_len = 0;
         }
         try self.writer.writeAll(end_line ++ "\n");
         self.finished = true;

@@ -30,7 +30,7 @@ pub const SharedSecret = crypto.x25519.SharedSecret;
 const label = "age-encryption.org/v1/X25519";
 const identity_hrp = "AGE-SECRET-KEY-";
 const recipient_hrp = "age";
-const share_chars = 43;
+const share_chars = base64.encodedLen(@sizeOf(PublicKey));
 
 const salt_len = 2 * @sizeOf(PublicKey);
 
