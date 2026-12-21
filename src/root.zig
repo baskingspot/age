@@ -321,7 +321,7 @@ test "hybrid and scrypt recipients round-trip" {
         .scrypt = .{ .password = "hunter2", .work_factor = 10 },
     }};
     const scrypt_identities = [_]Identity{.{
-        .scrypt = .{ .password = "hunter2" },
+        .scrypt = .init("hunter2"),
     }};
     try roundTrip(gpa, &scrypt_recipients, &scrypt_identities, "scrypt payload");
 }

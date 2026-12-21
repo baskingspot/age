@@ -88,7 +88,7 @@ fn parseVector(
                     try identities.append(arena, id);
                 } else if (mem.eql(u8, key, "passphrase")) {
                     try identities.append(arena, .{
-                        .scrypt = .{ .password = value },
+                        .scrypt = .init(value),
                     });
                 } else if (mem.eql(u8, key, "armored")) {
                     vector.armored = mem.eql(u8, value, "yes");

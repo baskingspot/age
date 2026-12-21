@@ -89,7 +89,24 @@ pub fn build(b: *Build) void {
     const run_testkit = b.addRunArtifact(testkit_tests);
     run_testkit.addPassthruArgs();
 
-    const test_step = b.step("test", "Run unit tests and the C2SP test vectors");
+    const guide_mod = b.createModule(.{
+        .root_source_file = b.path("docs/examples/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "age", .module = mod }},
+    });
+    const guide_tests = b.addTest(.{
+        .root_module = guide_mod,
+        .test_runner = test_runner,
+    });
+    const run_guide_tests = b.addRunArtifact(guide_tests);
+    run_guide_tests.addPassthruArgs();
+
+    const test_step = b.step(
+        "test",
+        "Run unit tests, the C2SP test vectors, and the guide examples",
+    );
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_testkit.step);
+    test_step.dependOn(&run_guide_tests.step);
 }

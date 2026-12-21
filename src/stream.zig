@@ -56,15 +56,22 @@ pub const Encryptor = struct {
     writer: *Io.Writer,
     ctx: aead.Context,
     buf: [chunk_size]u8,
-    buf_len: usize = 0,
-    counter: u88 = 0,
-    finished: bool = false,
+    buf_len: usize,
+    counter: u88,
+    finished: bool,
 
     pub fn initInto(self: *Encryptor, writer: *Io.Writer, payload_key: keywrap.Key) InitError!void {
         var key = payload_key;
         defer secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
-        self.* = .{ .writer = writer, .ctx = ctx, .buf = undefined };
+        self.* = .{
+            .writer = writer,
+            .ctx = ctx,
+            .buf = undefined,
+            .buf_len = 0,
+            .counter = 0,
+            .finished = false,
+        };
     }
 
     pub fn init(writer: *Io.Writer, payload_key: keywrap.Key) InitError!Encryptor {
@@ -139,17 +146,27 @@ pub const Decryptor = struct {
     ctx: aead.Context,
     cipher: [chunk_size + overhead]u8,
     out: [chunk_size]u8,
-    out_pos: usize = 0,
-    out_len: usize = 0,
-    counter: u88 = 0,
-    need_trail_check: bool = false,
-    eof: bool = false,
+    out_pos: usize,
+    out_len: usize,
+    counter: u88,
+    need_trail_check: bool,
+    eof: bool,
 
     pub fn initInto(self: *Decryptor, reader: *Io.Reader, payload_key: keywrap.Key) InitError!void {
         var key = payload_key;
         defer secureZero(u8, &key);
         const ctx = aead.init(.chacha20_poly1305, &key) catch return error.AeadFailed;
-        self.* = .{ .reader = reader, .ctx = ctx, .cipher = undefined, .out = undefined };
+        self.* = .{
+            .reader = reader,
+            .ctx = ctx,
+            .cipher = undefined,
+            .out = undefined,
+            .out_pos = 0,
+            .out_len = 0,
+            .counter = 0,
+            .need_trail_check = false,
+            .eof = false,
+        };
     }
 
     pub fn init(reader: *Io.Reader, payload_key: keywrap.Key) InitError!Decryptor {

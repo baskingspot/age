@@ -35,16 +35,25 @@ pub const Error = error{ InvalidArmor, ReadFailed };
 /// footer and trailing whitespace are consumed.
 pub const Decoder = struct {
     reader: *Io.Reader,
-    unread: [bytes_per_line]u8 = undefined,
-    unread_pos: usize = 0,
-    unread_len: usize = 0,
-    started: bool = false,
-    finished: bool = false,
-    state: Io.Reader = undefined,
-    io_buffer: [16 * 1024]u8 = undefined,
+    unread: [bytes_per_line]u8,
+    unread_pos: usize,
+    unread_len: usize,
+    started: bool,
+    finished: bool,
+    state: Io.Reader,
+    io_buffer: [16 * 1024]u8,
 
     pub fn init(reader: *Io.Reader) Decoder {
-        return .{ .reader = reader };
+        return .{
+            .reader = reader,
+            .unread = undefined,
+            .unread_pos = 0,
+            .unread_len = 0,
+            .started = false,
+            .finished = false,
+            .state = undefined,
+            .io_buffer = undefined,
+        };
     }
 
     /// An `Io.Reader` that yields the decoded age file. Read failures,
@@ -138,13 +147,19 @@ const reader_vtable: Io.Reader.VTable = .{ .stream = readStream };
 /// writes the padding and footer.
 pub const Encoder = struct {
     writer: *Io.Writer,
-    started: bool = false,
-    finished: bool = false,
-    pending: [bytes_per_line]u8 = undefined,
-    pending_len: u8 = 0,
+    started: bool,
+    finished: bool,
+    pending: [bytes_per_line]u8,
+    pending_len: u8,
 
     pub fn init(writer: *Io.Writer) Encoder {
-        return .{ .writer = writer };
+        return .{
+            .writer = writer,
+            .started = false,
+            .finished = false,
+            .pending = undefined,
+            .pending_len = 0,
+        };
     }
 
     fn start(self: *Encoder) Io.Writer.Error!void {

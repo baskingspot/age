@@ -30,9 +30,13 @@ pub const CryptoError = crypto.scrypt.Error;
 /// A passphrase recipient. `password` is borrowed.
 pub const Recipient = struct {
     password: []const u8,
-    work_factor: u8 = default_work_factor,
+    work_factor: u8,
 
     pub const Error = CryptoError || error{ EmptyPassword, AeadFailed };
+
+    pub fn init(password: []const u8) Recipient {
+        return .{ .password = password, .work_factor = default_work_factor };
+    }
 
     /// Wrap `file_key` into one scrypt stanza. The stanza is allocated from
     /// `arena`, while `gpa` backs the scrypt scratch that is freed before the
@@ -92,9 +96,13 @@ fn parseWorkFactor(text: []const u8) ?u32 {
 /// A passphrase identity. `password` is borrowed.
 pub const Identity = struct {
     password: []const u8,
-    max_work_factor: u8 = default_max_work_factor,
+    max_work_factor: u8,
 
     pub const Error = CryptoError || error{ InvalidStanza, EmptyPassword };
+
+    pub fn init(password: []const u8) Identity {
+        return .{ .password = password, .max_work_factor = default_max_work_factor };
+    }
 
     pub fn unwrap(
         self: *const Identity,

@@ -221,7 +221,7 @@ fn decryptFile(
             return 1;
         };
         if (password.len == 0) return usageFault("passphrase can't be empty", .{});
-        try identities.append(arena, .{ .scrypt = .{ .password = password } });
+        try identities.append(arena, .{ .scrypt = .init(password) });
     }
 
     var in_file: ?Io.File = null;
@@ -315,7 +315,7 @@ fn encryptFile(
             err.print("age: {s}\n", .{@errorName(e)});
             return 1;
         };
-        try opts.recipients.append(arena, .{ .scrypt = .{ .password = password } });
+        try opts.recipients.append(arena, .{ .scrypt = .init(password) });
     }
     if (opts.recipients.items.len == 0)
         return usageFault("missing recipients: use -r, -R, or -p", .{});

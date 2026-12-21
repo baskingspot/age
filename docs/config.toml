@@ -1,0 +1,22 @@
+# The age site, at baskingspot.dev/age/. Built with `just doc`, on the
+# baskingspot theme (baskingspot/nix, docs/README.md).
+base_url = "https://baskingspot.dev/age"
+theme = "baskingspot"
+title = "age"
+description = "age file encryption in Zig."
+
+generate_feeds = false
+build_search_index = false
+
+[markdown]
+insert_anchor_links = "heading"
+
+[markdown.highlighting]
+# An unknown fence language is a build error, not an unhighlighted block.
+error_on_missing_language = true
+light_theme = "github-light"
+dark_theme = "github-dark"
+
+[extra]
+repo = "baskingspot/age"
+api = true
