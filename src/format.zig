@@ -329,7 +329,7 @@ pub fn marshalWithoutMac(
 pub fn marshal(
     gpa: Allocator,
     stanzas: []const Stanza,
-    tag: [mac_len]u8,
+    tag: Mac,
 ) (ParseError || error{OutOfMemory})![]u8 {
     var list: std.ArrayList(u8) = .empty;
     errdefer list.deinit(gpa);
