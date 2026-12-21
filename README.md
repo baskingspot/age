@@ -25,7 +25,7 @@ try enc.finish();
 
 Not implemented:
 
-- SSH recipients (`ssh-ed25519`, `ssh-rsa`). `baskingspot/crypto` has the conversion and OAEP primitives.
+- SSH recipients (`ssh-ed25519`, `ssh-rsa`) are out of scope. Upstream age deprecates them, and the stanza embeds a tag of the public key.
 - Plugin recipients and identities, and the tagged HPKE recipient types (`p256tag`, `mlkem768p256tag`).
 - Classic X25519 key generation from `age-keygen`; it generates `mlkem768x25519` identities.
 - Seeking within a payload.
