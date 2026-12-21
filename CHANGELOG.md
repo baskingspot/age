@@ -5,6 +5,8 @@ All notable changes to age are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
 ### Added
 
 - The age v1 library: `format`, `stream`, `armor`, `x25519`, `hybrid`, `scrypt`, and the `Encryptor` and `Decryptor` streaming entry points.
