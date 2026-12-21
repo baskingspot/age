@@ -160,7 +160,7 @@ fn findHeaderEnd(input: []const u8) ?usize {
     var pos: usize = 0;
     _ = nextLine(input, &pos) orelse return null;
     while (nextLine(input, &pos)) |line| {
-        if (line.len >= "---".len and mem.eql(u8, line[0.."---".len], "---")) return pos;
+        if (mem.startsWith(u8, line, "---")) return pos;
     }
     return null;
 }
@@ -245,7 +245,7 @@ pub fn readHeader(
             };
         }
         const line = bytes.items[line_start..];
-        if (line.len >= "---".len and mem.eql(u8, line[0.."---".len], "---")) break;
+        if (mem.startsWith(u8, line, "---")) break;
     }
     return bytes.toOwnedSlice(gpa);
 }

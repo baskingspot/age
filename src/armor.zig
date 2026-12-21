@@ -198,7 +198,7 @@ pub const Writer = struct {
     buffer: [1024]u8 = undefined,
 
     pub fn init(dst: *Io.Writer) Writer {
-        return .{ .encoder = Encoder.init(dst) };
+        return .{ .encoder = .init(dst) };
     }
 
     pub fn interface(self: *Writer) *Io.Writer {
