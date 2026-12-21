@@ -84,8 +84,7 @@ fn parseVector(
                         vector.file_key = try parseHex(@sizeOf(age.FileKey), value);
                     }
                 } else if (mem.eql(u8, key, "identity")) {
-                    const id = age.Identity.parse(value) catch
-                        return error.InvalidIdentity;
+                    const id: age.Identity = try .parse(value);
                     try identities.append(arena, id);
                 } else if (mem.eql(u8, key, "passphrase")) {
                     try identities.append(arena, .{
@@ -109,17 +108,19 @@ fn parseVector(
     return vector;
 }
 
-const DecryptResult = union(enum) {
-    header_failure,
-    no_match,
-    hmac_failure,
-    plaintext: struct { bytes: []u8, error_failed: bool },
-    armor_failure,
+const DecryptError = error{
+    ArmorFailure,
+    HeaderFailure,
+    NoMatch,
+    HmacFailure,
+    PayloadFailure,
+    OutOfMemory,
+    ReadFailed,
 };
 
 fn decodeArmor(arena: Allocator, data: []const u8) !?[]u8 {
     var input: Io.Reader = .fixed(data);
-    var decoder = age.armor.Decoder.init(&input);
+    var decoder: age.armor.Decoder = .init(&input);
     var out: std.ArrayList(u8) = .empty;
     var buf: [4096]u8 = undefined;
     while (true) {
@@ -133,38 +134,38 @@ fn decodeArmor(arena: Allocator, data: []const u8) !?[]u8 {
     return try out.toOwnedSlice(arena);
 }
 
+/// Decrypt into `plaintext`. A payload failure leaves every chunk released
+/// before the failure in `plaintext`, so the test checks the partial hash.
 fn decrypt(
     arena: Allocator,
     vector: Vector,
-) !DecryptResult {
+    plaintext: *std.ArrayList(u8),
+) DecryptError!void {
     var file = vector.file;
     if (vector.armored) {
-        file = try decodeArmor(arena, file) orelse return .armor_failure;
+        file = try decodeArmor(arena, file) orelse return error.ArmorFailure;
     }
     var input: Io.Reader = .fixed(file);
     var dec: age.Decryptor = undefined;
     dec.initInto(arena, &input, vector.identities) catch |err| return switch (err) {
-        error.InvalidHeader, error.InvalidStanza, error.EmptyPassword => .header_failure,
-        error.NoMatch => .no_match,
-        error.BadMac => .hmac_failure,
+        error.InvalidHeader,
+        error.InvalidStanza,
+        error.EmptyPassword,
+        error.CryptoFailed,
+        => error.HeaderFailure,
+        error.NoMatch => error.NoMatch,
+        error.BadMac => error.HmacFailure,
         error.OutOfMemory => error.OutOfMemory,
-        error.ReadFailed => error.TestUnexpectedResult,
-        error.CryptoFailed => .header_failure,
+        error.ReadFailed => error.ReadFailed,
     };
     defer dec.deinit();
 
-    var out: std.ArrayList(u8) = .empty;
     var buf: [128 * 1024]u8 = undefined;
-    var failed = false;
     while (true) {
-        const n = dec.read(&buf) catch {
-            failed = true;
-            break;
-        };
+        const n = dec.read(&buf) catch return error.PayloadFailure;
         if (n == 0) break;
-        try out.appendSlice(arena, buf[0..n]);
+        try plaintext.appendSlice(arena, buf[0..n]);
     }
-    return .{ .plaintext = .{ .bytes = try out.toOwnedSlice(arena), .error_failed = failed } };
 }
 
 fn hash(bytes: []const u8) [Sha256.digest_length]u8 {
@@ -174,32 +175,39 @@ fn hash(bytes: []const u8) [Sha256.digest_length]u8 {
 }
 
 fn checkVector(arena: Allocator, vector: Vector) !void {
-    const result = try decrypt(arena, vector);
+    var plaintext: std.ArrayList(u8) = .empty;
+    const outcome = decrypt(arena, vector, &plaintext);
     const wanted = vector.expect;
 
-    switch (result) {
-        .armor_failure => if (wanted != .armor_failure) return fail(vector, "armor failure"),
-        .header_failure => if (wanted != .header_failure) return fail(vector, "header failure"),
-        .no_match => if (wanted != .no_match) return fail(vector, "no match"),
-        .hmac_failure => if (wanted != .hmac_failure) return fail(vector, "HMAC failure"),
-        .plaintext => |plain| {
-            if (wanted == .success) {
-                if (plain.error_failed) return fail(vector, "unexpected payload failure");
-                if (vector.payload_hash) |expected| {
-                    if (!mem.eql(u8, &expected, &hash(plain.bytes)))
-                        return fail(vector, "payload hash mismatch");
-                }
-            } else if (wanted == .payload_failure) {
-                if (!plain.error_failed) return fail(vector, "expected payload failure");
-                if (vector.payload_hash) |expected| {
-                    if (!mem.eql(u8, &expected, &hash(plain.bytes)))
-                        return fail(vector, "partial payload hash mismatch");
-                }
-            } else {
-                return fail(vector, "expected a failure, got success");
-            }
-        },
+    if (wanted == .success) {
+        outcome catch |err| return fail(vector, @errorName(err));
+        if (vector.payload_hash) |expected| {
+            if (!mem.eql(u8, &expected, &hash(plaintext.items)))
+                return fail(vector, "payload hash mismatch");
+        }
+        return;
     }
+
+    const expected: DecryptError = switch (wanted) {
+        .armor_failure => error.ArmorFailure,
+        .header_failure => error.HeaderFailure,
+        .no_match => error.NoMatch,
+        .hmac_failure => error.HmacFailure,
+        .payload_failure => error.PayloadFailure,
+        .success => unreachable,
+    };
+    outcome catch |err| {
+        if (err == error.OutOfMemory or err == error.ReadFailed) return err;
+        if (err != expected) return fail(vector, @errorName(err));
+        if (wanted == .payload_failure) {
+            if (vector.payload_hash) |expected_hash| {
+                if (!mem.eql(u8, &expected_hash, &hash(plaintext.items)))
+                    return fail(vector, "partial payload hash mismatch");
+            }
+        }
+        return;
+    };
+    return fail(vector, "expected a failure, got success");
 }
 
 fn fail(vector: Vector, message: []const u8) error{TestFailed} {
