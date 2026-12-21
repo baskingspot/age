@@ -275,7 +275,7 @@ fn detectArmor(reader: *Io.Reader) !bool {
         error.EndOfStream => reader.buffer[reader.seek..reader.end],
         error.ReadFailed => return error.ReadFailed,
     };
-    const trimmed = mem.trimStart(u8, sampled, " \t\r\n\x0b\x0c");
+    const trimmed = mem.trimStart(u8, sampled, &std.ascii.whitespace);
     return mem.startsWith(u8, trimmed, age.armor.begin_line);
 }
 

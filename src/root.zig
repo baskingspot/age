@@ -9,6 +9,8 @@
 //! and buffers.
 
 const std = @import("std");
+const secureZero = std.crypto.secureZero;
+const ArenaAllocator = std.heap.ArenaAllocator;
 const Io = std.Io;
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -149,13 +151,13 @@ pub const Encryptor = struct {
         recipients: []const Recipient,
     ) InitError!void {
         try checkRecipients(recipients);
-        var arena_state: std.heap.ArenaAllocator = .init(gpa);
+        var arena_state: ArenaAllocator = .init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
         var file_key: FileKey = undefined;
         crypto.entropy.fill(&file_key);
-        defer std.crypto.secureZero(u8, &file_key);
+        defer secureZero(u8, &file_key);
 
         var stanzas: std.ArrayList(format.Stanza) = .empty;
         for (recipients) |*recipient| {
@@ -169,7 +171,7 @@ pub const Encryptor = struct {
         crypto.entropy.fill(&nonce);
         try writer.writeAll(&nonce);
         var payload_key = stream.deriveKey(file_key, nonce);
-        defer std.crypto.secureZero(u8, &payload_key);
+        defer secureZero(u8, &payload_key);
         self.inner.initInto(writer, payload_key) catch return error.CryptoFailed;
     }
 
@@ -223,27 +225,20 @@ pub const Decryptor = struct {
         reader: *Io.Reader,
         identities: []const Identity,
     ) InitError!void {
-        var arena_state: std.heap.ArenaAllocator = .init(gpa);
+        var arena_state: ArenaAllocator = .init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
-        const header_bytes = format.readHeader(arena, reader) catch |err| switch (err) {
-            error.InvalidHeader => return error.InvalidHeader,
-            error.OutOfMemory => return error.OutOfMemory,
-            error.ReadFailed => return error.ReadFailed,
-        };
-        const parsed = format.parse(arena, header_bytes) catch |err| switch (err) {
-            error.InvalidHeader => return error.InvalidHeader,
-            error.OutOfMemory => return error.OutOfMemory,
-        };
+        const header_bytes = try format.readHeader(arena, reader);
+        const parsed = try format.parse(arena, header_bytes);
 
         var file_key: ?FileKey = null;
         for (identities) |*identity| {
             const unwrapped = unwrapIdentity(identity, gpa, parsed.header.stanzas);
-            const result = unwrapped catch |err| switch (err) {
-                error.InvalidStanza, error.EmptyPassword => return error.InvalidStanza,
-                error.OutOfMemory => return error.OutOfMemory,
-                error.CryptoFailed => return error.CryptoFailed,
+            const result = unwrapped catch |err| return switch (err) {
+                error.InvalidStanza, error.EmptyPassword => error.InvalidStanza,
+                error.OutOfMemory => error.OutOfMemory,
+                error.CryptoFailed => error.CryptoFailed,
             };
             if (result) |key| {
                 file_key = key;
@@ -252,17 +247,17 @@ pub const Decryptor = struct {
         }
         if (file_key == null) return error.NoMatch;
         var key = file_key.?;
-        defer std.crypto.secureZero(u8, &key);
+        defer secureZero(u8, &key);
 
         if (!format.verifyMac(key, &parsed.header)) return error.BadMac;
 
         var nonce: stream.Nonce = undefined;
-        reader.readSliceAll(&nonce) catch |err| switch (err) {
-            error.ReadFailed => return error.ReadFailed,
-            else => return error.InvalidHeader,
+        reader.readSliceAll(&nonce) catch |err| return switch (err) {
+            error.ReadFailed => error.ReadFailed,
+            else => error.InvalidHeader,
         };
         var payload_key = stream.deriveKey(key, nonce);
-        defer std.crypto.secureZero(u8, &payload_key);
+        defer secureZero(u8, &payload_key);
         self.inner.initInto(reader, payload_key) catch return error.CryptoFailed;
     }
 
@@ -289,14 +284,14 @@ pub const Decryptor = struct {
 test "encrypt through armor and decrypt" {
     const gpa = testing.allocator;
     const secret: x25519.SecretKey = @splat(0x11);
-    const id = try x25519.Identity.fromSecret(secret);
+    const id: x25519.Identity = try .fromSecret(secret);
     const recipients = [_]Recipient{.{ .x25519 = id.recipient() }};
     const identities = [_]Identity{.{ .x25519 = id }};
 
     var armored: Io.Writer.Allocating = .init(gpa);
     defer armored.deinit();
     var arm: armor.Writer = .init(&armored.writer);
-    var enc = try Encryptor.init(gpa, arm.interface(), &recipients);
+    var enc: Encryptor = try .init(gpa, arm.interface(), &recipients);
     defer enc.deinit();
     try enc.writeAll("hello armor world");
     try enc.finish();
@@ -304,7 +299,7 @@ test "encrypt through armor and decrypt" {
 
     var input: Io.Reader = .fixed(armored.written());
     var dec_armor: armor.Decoder = .init(&input);
-    var dec = try Decryptor.init(gpa, dec_armor.interface(), &identities);
+    var dec: Decryptor = try .init(gpa, dec_armor.interface(), &identities);
     defer dec.deinit();
     var buf: [64]u8 = undefined;
     var total: usize = 0;
@@ -318,7 +313,7 @@ test "encrypt through armor and decrypt" {
 
 test "hybrid and scrypt recipients round-trip" {
     const gpa = testing.allocator;
-    const hybrid_id = try hybrid.Identity.fromSecret(@as(hybrid.Seed, @splat(0x33)));
+    const hybrid_id: hybrid.Identity = try .fromSecret(@as(hybrid.Seed, @splat(0x33)));
     const hybrid_recipients = [_]Recipient{.{ .hybrid = hybrid_id.recipient() }};
     const hybrid_identities = [_]Identity{.{ .hybrid = hybrid_id }};
     try roundTrip(gpa, &hybrid_recipients, &hybrid_identities, "hybrid payload");
@@ -340,13 +335,13 @@ fn roundTrip(
 ) !void {
     var ciphertext: Io.Writer.Allocating = .init(gpa);
     defer ciphertext.deinit();
-    var enc = try Encryptor.init(gpa, &ciphertext.writer, recipients);
+    var enc: Encryptor = try .init(gpa, &ciphertext.writer, recipients);
     defer enc.deinit();
     try enc.writeAll(plaintext);
     try enc.finish();
 
     var input: Io.Reader = .fixed(ciphertext.written());
-    var dec = try Decryptor.init(gpa, &input, identities);
+    var dec: Decryptor = try .init(gpa, &input, identities);
     defer dec.deinit();
     var buf: [128]u8 = undefined;
     var total: usize = 0;

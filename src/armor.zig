@@ -7,6 +7,7 @@
 //! lines, wrong column counts, and non-canonical base64.
 
 const std = @import("std");
+const ascii = std.ascii;
 const Io = std.Io;
 const mem = std.mem;
 const testing = std.testing;
@@ -22,13 +23,9 @@ const bytes_per_line = 48;
 const max_whitespace = 1024;
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn isWhitespace(c: u8) bool {
-    return c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c;
-}
-
 fn allWhitespace(bytes: []const u8) bool {
     for (bytes) |c| {
-        if (!isWhitespace(c)) return false;
+        if (!ascii.isWhitespace(c)) return false;
     }
     return true;
 }

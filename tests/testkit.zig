@@ -208,7 +208,7 @@ fn fail(vector: Vector, message: []const u8) error{TestFailed} {
 }
 
 fn normalizeArmor(arena: Allocator, data: []const u8) ![]u8 {
-    const trimmed = mem.trim(u8, data, " \t\r\n\x0b\x0c");
+    const trimmed = mem.trim(u8, data, &std.ascii.whitespace);
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < trimmed.len) : (i += 1) {
