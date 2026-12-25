@@ -37,8 +37,8 @@
             .hash = "crypto-0.0.0-9YYe0u9lfgAf2llpOwhXvMTsTlHdvcivbQ_t-w8YJkup",
         },
         .stdx = .{
-            .url = "git+https://github.com/baskingspot/stdx#87243ad5728b2aaad94b598516b92331bb78b3d3",
-            .hash = "stdx-0.9.0-CcWegpRpGAC71A73DqGV5Q9QbzXjY_JDdTIjlDX01GOI",
+            .url = "https://baskingspot.dev/stdx/v0.10.0.tar.gz",
+            .hash = "stdx-0.10.0-CcWegm2UGACWmASE5OlTYptLDigU1dXf1qcrBuZW6Lm7",
         },
         .testingx = .{
             .url = "https://baskingspot.dev/testingx/v0.6.0.tar.gz",
