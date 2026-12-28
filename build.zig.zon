@@ -33,8 +33,8 @@
     // internet connectivity.
     .dependencies = .{
         .crypto = .{
-            .url = "git+https://github.com/baskingspot/crypto#8bf72b329b11ad9c9116c018dc07bf0f113c1e70",
-            .hash = "crypto-0.0.0-9YYe0u9lfgAf2llpOwhXvMTsTlHdvcivbQ_t-w8YJkup",
+            .url = "https://baskingspot.dev/crypto/v0.1.1.tar.gz",
+            .hash = "crypto-0.1.1-9YYe0vFUdgHx7Cvv-NDjpJjs8o0rJOFJKApnQEyH1DDw",
         },
         .stdx = .{
             .url = "https://baskingspot.dev/stdx/v0.11.0.tar.gz",

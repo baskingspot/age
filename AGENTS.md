@@ -47,6 +47,5 @@ decryption and checks the armor, header, and STREAM round trips.
 
 ## Dependency pins
 
-`crypto` is pinned to a commit because it has no release tag. `stdx` is pinned
-past v0.9.0 for `stdx.bech32`. Move both to release tags when stdx tags a
-release that carries bech32 and crypto tags one.
+The `crypto` and `stdx` dependencies use release tags. `stdx` v0.11.0 carries
+`stdx.bech32`.
