@@ -17,6 +17,7 @@
       # init` writes the manifest, so `fallback` is the line to start from.
       imports = with inputs.baskingspot.flakeModules; [
         base
+        shed
         docs
         (zig.fromBuildZon {
           file = ./build.zig.zon;
@@ -30,6 +31,7 @@
           devShells.default = pkgs.mkShell {
             inputsFrom = [
               config.devShells.base
+              config.devShells.shed
               config.devShells.docs
               config.devShells.zig
             ];
