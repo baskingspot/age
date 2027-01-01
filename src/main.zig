@@ -122,17 +122,17 @@ fn run(init: std.process.Init) !u8 {
     return encryptFile(arena, gpa, io, &opts);
 }
 
-fn readTextFile(io: Io, arena: Allocator, path: []const u8) ![]u8 {
+fn readTextFile(arena: Allocator, io: Io, path: []const u8) ![]u8 {
     return Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_text_file));
 }
 
 fn loadRecipientFile(
-    io: Io,
     arena: Allocator,
+    io: Io,
     opts: *Options,
     path: []const u8,
 ) !?u8 {
-    const text = readTextFile(io, arena, path) catch |e| return ioFault(path, e);
+    const text = readTextFile(arena, io, path) catch |e| return ioFault(path, e);
     var lines = mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = mem.trim(u8, raw, " \t\r");
@@ -145,13 +145,13 @@ fn loadRecipientFile(
 }
 
 fn loadIdentities(
-    io: Io,
     arena: Allocator,
+    io: Io,
     opts: *const Options,
 ) !std.ArrayList(age.Identity) {
     var identities: std.ArrayList(age.Identity) = .empty;
     for (opts.identity_files.items) |path| {
-        const text = try readTextFile(io, arena, path);
+        const text = try readTextFile(arena, io, path);
         var lines = mem.splitScalar(u8, text, '\n');
         while (lines.next()) |raw| {
             const line = mem.trim(u8, raw, " \t\r");
@@ -164,7 +164,7 @@ fn loadIdentities(
     return identities;
 }
 
-fn promptPassphrase(io: Io, arena: Allocator, prompt: []const u8) ![]u8 {
+fn promptPassphrase(arena: Allocator, io: Io, prompt: []const u8) ![]u8 {
     const tty = Io.Dir.openFileAbsolute(io, "/dev/tty", .{}) catch
         return error.NoTerminal;
     defer tty.close(io);
@@ -191,10 +191,10 @@ fn promptPassphrase(io: Io, arena: Allocator, prompt: []const u8) ![]u8 {
     return password;
 }
 
-fn promptEncryptPassphrase(io: Io, arena: Allocator) ![]u8 {
-    const first = try promptPassphrase(io, arena, "Enter passphrase: ");
+fn promptEncryptPassphrase(arena: Allocator, io: Io) ![]u8 {
+    const first = try promptPassphrase(arena, io, "Enter passphrase: ");
     if (first.len == 0) return error.EmptyPassphrase;
-    const second = try promptPassphrase(io, arena, "Confirm passphrase: ");
+    const second = try promptPassphrase(arena, io, "Confirm passphrase: ");
     if (!mem.eql(u8, first, second)) return error.PassphraseMismatch;
     return first;
 }
@@ -211,12 +211,12 @@ fn decryptFile(
     if (opts.recipients.items.len > 0 or opts.recipient_files.items.len > 0)
         return usageFault("-r and -R can't be used with -d", .{});
 
-    var identities = loadIdentities(io, arena, opts) catch |e| {
+    var identities = loadIdentities(arena, io, opts) catch |e| {
         err.print("age: reading identity: {s}\n", .{@errorName(e)});
         return 1;
     };
     if (identities.items.len == 0) {
-        const password = promptPassphrase(io, arena, "Enter passphrase: ") catch |e| {
+        const password = promptPassphrase(arena, io, "Enter passphrase: ") catch |e| {
             err.print("age: {s}\n", .{@errorName(e)});
             return 1;
         };
@@ -308,10 +308,10 @@ fn encryptFile(
         (opts.recipients.items.len > 0 or opts.recipient_files.items.len > 0))
         return usageFault("-p can't be combined with -r or -R", .{});
     for (opts.recipient_files.items) |path| {
-        if (try loadRecipientFile(io, arena, opts, path)) |code| return code;
+        if (try loadRecipientFile(arena, io, opts, path)) |code| return code;
     }
     if (opts.passphrase) {
-        const password = promptEncryptPassphrase(io, arena) catch |e| {
+        const password = promptEncryptPassphrase(arena, io) catch |e| {
             err.print("age: {s}\n", .{@errorName(e)});
             return 1;
         };
