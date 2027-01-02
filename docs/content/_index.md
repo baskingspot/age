@@ -124,10 +124,11 @@ The `age` command detects armor on decrypt by looking for the opening line after
 - `-e` and `-d` select encryption or decryption; encryption is the default.
 - `-o, --output PATH` writes to a file.
 
-`age-keygen` generates an `mlkem768x25519` identity and prints its recipient as a comment above the secret key. With `-o PATH` it creates the file with mode 0600 and also prints the public key to standard error. `age-keygen -y [INPUT]` converts an identity file to recipients, one per line.
+`age-keygen` generates an `mlkem768x25519` identity by default and prints its recipient as a comment above the secret key. With `-pq=false` it generates a classic X25519 identity instead. With `-o PATH` it creates the file with mode 0600 and also prints the public key to standard error. `age-keygen -y [INPUT]` converts an identity file to recipients, one per line.
 
 ```sh
 age-keygen -o key.txt
+age-keygen -pq=false -o classic.txt
 age-keygen -y key.txt > recipients.txt
 age -R recipients.txt -o secret.age secret.txt
 age -d -i key.txt secret.age
@@ -140,6 +141,5 @@ age -d -i key.txt secret.age
 - SSH recipients (`ssh-ed25519`, `ssh-rsa`) are out of scope. Upstream age deprecates them, and the stanza embeds a tag of the public key. The Ed25519 conversion and RSA-OAEP primitives remain available in `baskingspot/crypto` for other uses.
 - Plugin recipients and plugin identity files are not implemented. The CLI rejects plugin text as an invalid recipient.
 - The tagged HPKE recipient types `p256tag` and `mlkem768p256tag` are not implemented. `crypto.hpke` provides base mode, but age has no identity type for hardware-backed keys.
-- `age-keygen` generates `mlkem768x25519` identities only. There is no classic X25519 key generation mode.
 - Payload seeking is not implemented. `Decryptor.read` reads forward through the chunks, and an end-relative seek would need to decrypt and authenticate the final chunk first.
 - A header is capped at 2 MiB and 1024 stanzas, and a stanza at 128 arguments. These match the caps in the reference implementation.

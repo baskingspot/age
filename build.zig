@@ -109,4 +109,21 @@ pub fn build(b: *Build) void {
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_testkit.step);
     test_step.dependOn(&run_guide_tests.step);
+
+    if (cli_dep) |cli| {
+        const keygen_mod = b.createModule(.{
+            .root_source_file = b.path("src/keygen.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "age", .module = mod },
+                .{ .name = "cli", .module = cli.module("cli") },
+                .{ .name = "stdx", .module = stdx_dep.module("stdx") },
+            },
+        });
+        const keygen_tests = b.addTest(.{ .root_module = keygen_mod, .test_runner = test_runner });
+        const run_keygen_tests = b.addRunArtifact(keygen_tests);
+        run_keygen_tests.addPassthruArgs();
+        test_step.dependOn(&run_keygen_tests.step);
+    }
 }

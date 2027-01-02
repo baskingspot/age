@@ -5,6 +5,10 @@ All notable changes to age are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `age-keygen -pq=false` generates a classic X25519 identity. The default remains `mlkem768x25519`.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

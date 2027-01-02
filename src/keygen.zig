@@ -4,6 +4,7 @@
 const std = @import("std");
 const Io = std.Io;
 const mem = std.mem;
+const testing = std.testing;
 
 const age = @import("age");
 const cli = @import("cli");
@@ -16,16 +17,65 @@ const max_text_file = 1 << 20;
 
 const usage_text =
     \\Usage:
-    \\    age-keygen [-o OUTPUT]
+    \\    age-keygen [-pq=false] [-o OUTPUT]
     \\    age-keygen -y [-o OUTPUT] [INPUT]
     \\
     \\Options:
+    \\    -pq=false           Generate a classic X25519 key pair, instead of a
+    \\                        post-quantum hybrid ML-KEM-768 + X25519 one.
     \\    -o, --output PATH   Write the result to PATH.
     \\    -y                  Convert identities to recipients.
     \\    -h, --help          Show this help.
     \\    -V, --version       Print the version.
     \\
 ;
+
+const KeyKind = enum { hybrid, x25519 };
+
+/// Match the upstream `-pq=false` key type flag. `cli.Args` reads the bare
+/// `-pq=false` token as a short-option cluster, so clear its tail here. The
+/// long spelling `--pq=false` also works.
+fn matchPqFlag(args: *cli.Args, opt: cli.Option) ?KeyKind {
+    const is_classic = mem.eql(u8, opt.text, "-pq=false") or
+        (opt.isLong("pq") and mem.eql(u8, opt.inline_value orelse "", "false"));
+    if (is_classic) {
+        _ = args.takeValue(opt);
+        return .x25519;
+    }
+    const is_hybrid = mem.eql(u8, opt.text, "-pq=true") or
+        (opt.isLong("pq") and mem.eql(u8, opt.inline_value orelse "", "true"));
+    if (is_hybrid) {
+        _ = args.takeValue(opt);
+        return .hybrid;
+    }
+    return null;
+}
+
+const Generated = struct {
+    id_text: []const u8,
+    rec_text: []const u8,
+};
+
+fn generateKeypair(kind: KeyKind, id_buf: []u8, rec_buf: []u8) !Generated {
+    return switch (kind) {
+        .hybrid => blk: {
+            var identity: age.hybrid.Identity = try .generate();
+            defer identity.clear();
+            break :blk .{
+                .id_text = try identity.encode(id_buf),
+                .rec_text = try identity.recipient().encode(rec_buf),
+            };
+        },
+        .x25519 => blk: {
+            var identity: age.x25519.Identity = try .generate();
+            defer identity.clear();
+            break :blk .{
+                .id_text = try identity.encode(id_buf),
+                .rec_text = try identity.recipient().encode(rec_buf),
+            };
+        },
+    };
+}
 
 pub fn main(init: std.process.Init) u8 {
     defer stdx.stdio.flush();
@@ -50,11 +100,14 @@ fn run(init: std.process.Init) !u8 {
 
     var output: ?[]const u8 = null;
     var convert = false;
+    var kind: KeyKind = .hybrid;
     var inputs: std.ArrayList([]const u8) = .empty;
     while (args.next()) |tok| switch (tok) {
         .positional => |p| try inputs.append(arena, p),
         .option => |opt| {
-            if (opt.isSwitch("help", 'h')) {
+            if (matchPqFlag(&args, opt)) |matched| {
+                kind = matched;
+            } else if (opt.isSwitch("help", 'h')) {
                 out.writeAll(usage_text);
                 return 0;
             } else if (opt.isSwitch("version", 'V')) {
@@ -108,18 +161,16 @@ fn run(init: std.process.Init) !u8 {
             try content.append(arena, '\n');
         }
     } else {
-        const identity: age.hybrid.Identity = try .generate();
         var id_buf: [128]u8 = undefined;
-        const id_text = try identity.encode(&id_buf);
         var rec_buf: [2048]u8 = undefined;
-        const rec_text = try identity.recipient().encode(&rec_buf);
+        const generated = try generateKeypair(kind, &id_buf, &rec_buf);
         try content.appendSlice(arena, "# public key: ");
-        try content.appendSlice(arena, rec_text);
+        try content.appendSlice(arena, generated.rec_text);
         try content.append(arena, '\n');
-        try content.appendSlice(arena, id_text);
+        try content.appendSlice(arena, generated.id_text);
         try content.append(arena, '\n');
         if (output != null) {
-            err.print("Public key: {s}\n", .{rec_text});
+            err.print("Public key: {s}\n", .{generated.rec_text});
         }
     }
 
@@ -140,4 +191,48 @@ fn run(init: std.process.Init) !u8 {
         out.writeAll(content.items);
     }
     return 0;
+}
+
+test "pq flag selects the key kind" {
+    var args: cli.Args = .fromSlice(&.{ "-pq=false", "-o", "key.txt" });
+    const opt = switch (args.next().?) {
+        .option => |value| value,
+        .positional => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(KeyKind.x25519, matchPqFlag(&args, opt).?);
+    const output = switch (args.next().?) {
+        .option => |value| value,
+        .positional => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("key.txt", args.takeValue(output).?);
+
+    var long_args: cli.Args = .fromSlice(&.{"--pq=false"});
+    const long_opt = switch (long_args.next().?) {
+        .option => |value| value,
+        .positional => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(KeyKind.x25519, matchPqFlag(&long_args, long_opt).?);
+    try testing.expectEqual(@as(?cli.Token, null), long_args.next());
+}
+
+test "generated keypairs match their key kind" {
+    var id_buf: [128]u8 = undefined;
+    var rec_buf: [2048]u8 = undefined;
+
+    const classic = try generateKeypair(.x25519, &id_buf, &rec_buf);
+    try testing.expectStringStartsWith(classic.id_text, "AGE-SECRET-KEY-1");
+    try testing.expectStringStartsWith(classic.rec_text, "age1");
+    try testing.expect(!mem.startsWith(u8, classic.rec_text, "age1pq"));
+    var classic_identity: age.Identity = try .parse(classic.id_text);
+    defer classic_identity.clear();
+    try testing.expect(classic_identity == .x25519);
+
+    var hybrid_id_buf: [128]u8 = undefined;
+    var hybrid_rec_buf: [2048]u8 = undefined;
+    const hybrid = try generateKeypair(.hybrid, &hybrid_id_buf, &hybrid_rec_buf);
+    try testing.expectStringStartsWith(hybrid.id_text, "AGE-SECRET-KEY-PQ-1");
+    try testing.expectStringStartsWith(hybrid.rec_text, "age1pq");
+    var hybrid_identity: age.Identity = try .parse(hybrid.id_text);
+    defer hybrid_identity.clear();
+    try testing.expect(hybrid_identity == .hybrid);
 }
